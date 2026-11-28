@@ -147,3 +147,29 @@ def log_torch_model(model, cfg: dict[str, Any]) -> None:
         print("Model logged to MLflow" + (f" and registered as {reg}" if reg else ""))
     except Exception as e:
         print(f"(model flavour logging skipped: {e}) - checkpoint is still logged as an artifact")
+
+
+def find_evaluated_run(experiment_name: str, mlflow_experiment: str) -> str:
+    """Latest non-smoke run of an experiment that has test metrics."""
+    runs = mlflow.search_runs(experiment_names=[mlflow_experiment],
+                              filter_string=f"tags.experiment = '{experiment_name}' and metrics.test_mean_auroc_14 > 0",
+                              order_by=["attributes.start_time DESC"])
+    if "tags.smoke_test" in runs:
+        runs = runs[runs["tags.smoke_test"].ne("true")]
+    if runs.empty:
+        raise SystemExit(f"No evaluated run found for experiment '{experiment_name}'")
+    return str(runs.iloc[0]["run_id"])
+
+
+def load_eval_logits(run_id: str | None, local_dir: str | Path | None) -> tuple[dict, dict]:
+    """eval/logits.npz + eval/calibration.json from a local folder or an MLflow run."""
+    import json
+    import numpy as np
+    if local_dir:
+        d = Path(local_dir)
+        npz, cal = d / "logits.npz", d / "calibration.json"
+    else:
+        npz = Path(mlflow.artifacts.download_artifacts(run_id=run_id, artifact_path="eval/logits.npz"))
+        cal = Path(mlflow.artifacts.download_artifacts(run_id=run_id, artifact_path="eval/calibration.json"))
+    meta = json.loads(cal.read_text()) if cal.exists() else {}
+    return dict(np.load(npz, allow_pickle=True)), meta

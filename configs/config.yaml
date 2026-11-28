@@ -121,7 +121,14 @@ eval:
   band:
     sensitivity: 0.90
     specificity: 0.90
-    per_label: {}        # e.g. {Pneumonia: {sensitivity: 0.85, specificity: 0.85}}
+    # Weak labels (test AUROC ~0.71-0.74): keep the 90% rule-out sensitivity (safety) and
+    # accept more false "positive" calls (reviewed by the radiologist anyway) to shrink
+    # the uncertain zone. Chosen from band_sweep_val.csv of the 320 px models.
+    per_label:
+      Pneumonia:    {sensitivity: 0.90, specificity: 0.75}
+      Lung_Opacity: {sensitivity: 0.90, specificity: 0.75}
+      Infiltration: {sensitivity: 0.90, specificity: 0.75}
+  min_val_positives: 100   # fewer validation positives -> thresholds flagged "low_support" (e.g. Hernia)
   sweep_targets: [0.80, 0.85, 0.90, 0.95]   # band-width table to justify the choice
   out_dir: /kaggle/working/eval
 

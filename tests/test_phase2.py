@@ -137,3 +137,38 @@ def test_tta_keeps_shape():
     m = build_model("densenet121", 15, pretrained=False).eval()
     with torch.no_grad():
         assert tta_logits(m, torch.randn(2, 3, 224, 224)).shape == (2, 15)
+
+
+def test_thorax_metrics():
+    from cxr.explain.thorax import energy_inside, peak_inside
+    cam = np.zeros((10, 10)); cam[2, 2] = 1.0; cam[8, 8] = 3.0
+    mask = np.zeros((10, 10), bool); mask[5:, 5:] = True
+    assert np.isclose(energy_inside(cam, mask), 0.75)
+    assert peak_inside(cam, mask)
+
+
+def test_low_support_flag_and_per_label_band(tmp_path):
+    import json
+    import pandas as pd
+    from cxr.config import all_labels, load_config
+    from cxr.evaluation import evaluate_logits
+    cfg = load_config()
+    cfg["eval"]["n_bootstrap"] = 0
+    labels = all_labels(cfg)
+    n = 2000
+    yv = (RNG.random((n, len(labels))) < 0.2).astype(float)
+    yv[:, labels.index("Hernia")] = 0; yv[:5, labels.index("Hernia")] = 1        # 5 positives only
+    lv = RNG.normal(0, 1, yv.shape) + 1.5 * yv
+    df = pd.DataFrame({"Image Index": [f"{i}.png" for i in range(n)], "Patient ID": np.arange(n),
+                       "view": "PA"})
+    for i, l in enumerate(labels):
+        df[l] = yv[:, i]
+    evaluate_logits(lv, yv, lv, yv, df, labels, cfg, tmp_path, {"model_name": "toy"}, log_to_mlflow=False)
+    cal = json.loads((tmp_path / "calibration.json").read_text())["per_label"]
+    assert cal["Hernia"]["low_support"] and not cal["Cardiomegaly"]["low_support"]
+    assert cal["Pneumonia"]["target_specificity"] == 0.75 and cal["Cardiomegaly"]["target_specificity"] == 0.90
+    # lower specificity target -> lower t_high than a 90/90 band would give -> narrower uncertain zone
+    from cxr.metrics import band_thresholds
+    i = labels.index("Pneumonia")
+    pv = apply_platt(lv[:, i], cal["Pneumonia"]["platt_a"], cal["Pneumonia"]["platt_b"])
+    assert cal["Pneumonia"]["t_high"] < band_thresholds(yv[:, i], pv, 0.90, 0.90)["t_high"]

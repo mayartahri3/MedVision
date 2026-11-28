@@ -8,6 +8,8 @@
 
 Usage: python scripts/evaluate.py --experiment densenet121_320
        python scripts/evaluate.py --checkpoint path/best.pt --run-id <id>   # attach to any run
+       python scripts/evaluate.py --experiment X --from-logits   # CPU only: re-apply calibration /
+           decision bands to the saved logits (from MLflow or the local eval folder), same run
 """
 from __future__ import annotations
 
@@ -41,6 +43,8 @@ def main() -> None:
     ap.add_argument("--batch-size", type=int, default=None)
     ap.add_argument("--workers", type=int, default=None)
     ap.add_argument("--no-mlflow", action="store_true")
+    ap.add_argument("--from-logits", action="store_true",
+                    help="no GPU: reuse eval/logits.npz (local or MLflow) with the current eval config")
     args = ap.parse_args()
 
     cfg = load_config(args.config, args.experiment)
@@ -52,6 +56,8 @@ def main() -> None:
         cfg["eval"]["n_bootstrap"] = args.n_bootstrap
     use_tta = cfg["eval"]["tta"] and not args.no_tta
     out = Path(cfg["eval"]["out_dir"])
+    if args.from_logits:
+        return reevaluate(cfg, args, out)
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     ckpt_path = args.checkpoint or Path(cfg["train"]["checkpoint_dir"]) / "best.pt"
@@ -91,6 +97,42 @@ def main() -> None:
               "uncertain_per_image_focus", "pct_images_any_uncertain_focus"):
         print(f"{k:34s} {summary[k]:.4f}")
     print(f"Outputs -> {out}")
+
+
+def reevaluate(cfg, args, out: Path) -> None:
+    """Re-run calibration + decision policy + test report on saved logits (CPU, minutes)."""
+    import pandas as pd
+    from cxr.tracking import find_evaluated_run, load_eval_logits, setup_mlflow
+    local = out if (out / "logits.npz").exists() else None
+    run_id = args.run_id
+    if local is None:
+        setup_mlflow(cfg)
+        run_id = run_id or find_evaluated_run(cfg["experiment"]["name"], cfg["mlflow"]["experiment"])
+        print(f"Using logits of MLflow run {run_id}")
+    d, old = load_eval_logits(run_id, local)
+    labels = [str(x) for x in d["labels"]]
+    if "test_patients" in d:
+        test_df = pd.DataFrame({"Image Index": d["test_ids"], "Patient ID": d["test_patients"],
+                                "view": d["test_views"]})
+    else:  # older logits files: recover patient / view from splits.csv
+        sp = pd.read_csv(Path(cfg["paths"]["processed_dir"]) / "splits.csv")
+        test_df = pd.DataFrame({"Image Index": d["test_ids"]}).merge(
+            sp[["Image Index", "Patient ID", "view"]], on="Image Index", how="left")
+    for i, lab in enumerate(labels):
+        test_df[lab] = d["test_targets"][:, i]
+    meta = {k: old.get(k) for k in ("experiment", "model_name", "image_size", "cache_size", "normalization",
+                                    "tta", "epoch", "checkpoint")}
+    meta["experiment"] = meta["experiment"] or cfg["experiment"]["name"]
+    run = None if args.no_mlflow else start_run(cfg, "re-evaluate", run_id=run_id)
+    try:
+        s = evaluate_logits(d["val_logits"], d["val_targets"], d["test_logits"], d["test_targets"], test_df,
+                            labels, cfg, out, meta, val_ids=d.get("val_ids"), log_to_mlflow=run is not None)
+    finally:
+        if run is not None:
+            mlflow.end_run()
+    print(f"Re-evaluated {meta['experiment']}: test AUROC {s['test_mean_auroc_14']:.4f}, "
+          f"uncertain focus labels/image {s['uncertain_per_image_focus']:.2f}, "
+          f"images with >=1 uncertain {s['pct_images_any_uncertain_focus']:.0%} -> {out}")
 
 
 if __name__ == "__main__":

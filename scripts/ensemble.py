@@ -22,27 +22,17 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from cxr.config import load_config  # noqa: E402
 from cxr.evaluation import evaluate_logits  # noqa: E402
-from cxr.tracking import base_tags, log_config, setup_mlflow  # noqa: E402
-
-
-def find_run(exp_name: str, mlflow_experiment: str) -> str:
-    runs = mlflow.search_runs(experiment_names=[mlflow_experiment],
-                              filter_string=f"tags.experiment = '{exp_name}' and metrics.test_mean_auroc_14 > 0",
-                              order_by=["attributes.start_time DESC"])
-    runs = runs[runs.get("tags.smoke_test", pd.Series(index=runs.index, dtype=object)).ne("true")]
-    if runs.empty:
-        raise SystemExit(f"No evaluated run found for experiment '{exp_name}'")
-    return runs.iloc[0]["run_id"]
+from cxr.tracking import (base_tags, find_evaluated_run, load_eval_logits, log_config,  # noqa: E402
+                          setup_mlflow)
 
 
 def load_member(run_id: str | None, local: str | None) -> tuple[str, dict]:
+    data, _ = load_eval_logits(run_id, local)
     if local:
-        path = Path(local) / "logits.npz"
         name = Path(local).parent.name
     else:
-        path = Path(mlflow.artifacts.download_artifacts(run_id=run_id, artifact_path="eval/logits.npz"))
         name = mlflow.get_run(run_id).data.tags.get("experiment", run_id[:8])
-    return name, dict(np.load(path, allow_pickle=True))
+    return name, data
 
 
 def main() -> None:
@@ -67,7 +57,7 @@ def main() -> None:
         members = [load_member(None, d) for d in args.local]
         member_ids = ["local"] * len(members)
     else:
-        member_ids = args.run_ids or [find_run(e, cfg["mlflow"]["experiment"]) for e in args.experiments]
+        member_ids = args.run_ids or [find_evaluated_run(e, cfg["mlflow"]["experiment"]) for e in args.experiments]
         members = [load_member(r, None) for r in member_ids]
     names = [m[0] for m in members]
     print("Members:", dict(zip(names, member_ids)))

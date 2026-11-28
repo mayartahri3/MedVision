@@ -13,6 +13,7 @@ seaborn
 tabulate
 pyyaml
 pytest
+torchxrayvision   # optional: anatomy segmentation for the Grad-CAM thorax check
 
 # Tracking
 mlflow>=2.10

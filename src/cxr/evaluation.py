@@ -61,10 +61,13 @@ def evaluate_logits(lv: np.ndarray, yv: np.ndarray, lt: np.ndarray, yt: np.ndarr
         pv[:, i], pt[:, i] = apply_platt(lv[:, i], a, b), apply_platt(lt[:, i], a, b)
         sens, spec = _band_targets(cfg, lab)
         band = band_thresholds(yv[:, i], pv[:, i], sens, spec) if ok(yv[:, i]) else {"t_low": .5, "t_high": .5}
+        n_val_pos = int(yv[:, i].sum())
         calib["per_label"][lab] = {"platt_a": a, "platt_b": b, "threshold": round(band["t_high"], 5),
                                    "t_low": round(band["t_low"], 5), "t_high": round(band["t_high"], 5),
                                    "target_sensitivity": sens, "target_specificity": spec,
-                                   "val_auroc": safe_auc(yv[:, i], pv[:, i])}
+                                   "val_auroc": safe_auc(yv[:, i], pv[:, i]), "n_val_positives": n_val_pos,
+                                   # too few val positives -> thresholds statistically unstable
+                                   "low_support": n_val_pos < ecfg.get("min_val_positives", 0)}
     (out / "calibration.json").write_text(json.dumps(calib, indent=2))
 
     # ---- band-width sweep on VAL (justifies the chosen targets) ---------------
@@ -97,6 +100,7 @@ def evaluate_logits(lv: np.ndarray, yv: np.ndarray, lt: np.ndarray, yt: np.ndarr
         table.loc[lab, "ece_raw"] = ece(yt[:, i], pt_raw[:, i])
         table.loc[lab, "ece_calibrated"] = ece(yt[:, i], pt[:, i])
         status[:, i] = (pt[:, i] >= c["t_low"]).astype(int) + (pt[:, i] >= c["t_high"]).astype(int)
+        table.loc[lab, "low_support"] = bool(c["low_support"])
     table = table.round(4)
     table.to_csv(out / "metrics_test.csv")
 
@@ -152,6 +156,7 @@ def evaluate_logits(lv: np.ndarray, yv: np.ndarray, lt: np.ndarray, yt: np.ndarr
             mlflow.log_params({"eval.band_sensitivity": ecfg["band"]["sensitivity"],
                                "eval.band_specificity": ecfg["band"]["specificity"]}
                               if "eval.band.sensitivity" not in mlflow.active_run().data.params else {})
+            mlflow.set_tag("eval.band_policy", json.dumps(ecfg["band"]))
             mlflow.log_artifacts(str(out), artifact_path="eval")
     return summary
 
@@ -226,6 +231,10 @@ def _report(out, table, by_view, sweep, summary, focus, meta, ecfg):
              f"- p < t_low -> **negative**: t_low keeps {b['sensitivity']:.0%} of positives (rule-out).",
              f"- p >= t_high -> **positive**: {b['specificity']:.0%} specificity.",
              "- otherwise -> **uncertain** (the report must flag it).",
+             "- Per-label overrides: " + (", ".join(f"{k} {v}" for k, v in (b.get("per_label") or {}).items())
+                                          or "none") + ".",
+             "- Low-support labels (thresholds unstable, too few validation positives): "
+             + (", ".join(table.index[table["low_support"].astype(bool)]) or "none") + ".",
              f"- Per image: {summary['uncertain_per_image_focus']:.2f} uncertain focus labels on average; "
              f"{summary['pct_images_any_uncertain_focus']:.0%} of images have at least one.", "",
              "## Focus labels", "", table.loc[focus, cols].to_markdown(), "",

@@ -84,7 +84,19 @@ Several models are trained and compared. Every experiment is defined in
 | `densenet121_320` | + higher resolution + modern recipe (cosine LR with warm-up, label smoothing, EMA) |
 | `convnext_tiny_320` | modern CNN backbone |
 | `efficientnet_v2_s_320` | efficient backbone |
+| `*_320_short` | same models with a cosine schedule fitted to the convergence speed (ablation) |
 | `ensemble-…` | mean of the members' logits (`scripts/ensemble.py`, no GPU) |
+
+**Results so far (official NIH test set, 14 labels)**
+
+| Model | Test mean AUROC | Grad-CAM pointing (centre baseline 0.229) |
+|---|---|---|
+| DenseNet-121, 224 px (first run) | 0.8075 | 0.355 |
+| DenseNet-121, 320 px | 0.8285 | – |
+| EfficientNetV2-S, 320 px | **0.8306** | **0.555** |
+
+Reference: the DNetLoc paper reports 0.807 on the same official split. The 320 px runs peaked around
+epoch 4 while the 12-epoch cosine LR was still about 80% of its maximum, which motivates the `_short` variants.
 
 **Workflow**
 1. `notebooks/03_experiments_kaggle.ipynb`: set `EXPERIMENT`, then Save & Run All (one commit per model).
@@ -99,14 +111,24 @@ Several models are trained and compared. Every experiment is defined in
 | Training | per-epoch train/val loss, LR, val AUROC (mean + 15 labels), step loss, GPU/CPU/RAM usage, training curves, history.csv |
 | Model | best checkpoint, PyTorch model with input/output signature (optional Model Registry) |
 | Evaluation | test AUROC (mean, per label, 95% patient-bootstrap CI), AUPRC, TTA vs no-TTA, calibration error raw→calibrated, decision metrics, status distribution, uncertain labels per image, PA vs AP, band-width sweep, `calibration.json`, logits |
-| Explainability | Grad-CAM pointing accuracy vs centre baseline (overall and per label), energy-in-box, gallery |
+| Explainability | Grad-CAM pointing accuracy vs centre baseline (overall and per label), energy-in-box, gallery; **thorax check**: share of heatmap energy inside lungs/heart/mediastinum/diaphragm per label, plus the worst outliers (shoulders, neck, markers) |
 
 **Model selection is done on validation AUROC**, never test AUROC. Test results are reported for
 every model, but choosing by test score would leak the test set into the decision.
 
 **Decision policy** (fitted on validation, per label): `p < t_low` → negative (t_low keeps 90% of
-positives), `p ≥ t_high` → positive (90% specificity), otherwise uncertain. The targets are set in
-`config.yaml → eval.band`. `band_sweep_val.csv` shows how wide the uncertain zone gets for each target.
+positives), `p ≥ t_high` → positive (90% specificity), otherwise uncertain. For the weak labels
+(Pneumonia, Lung Opacity, Infiltration) specificity is lowered to 75%: same rule-out safety, but more
+"positive" calls (reviewed by the radiologist anyway) and a smaller uncertain zone. Labels with fewer than
+100 validation positives (Hernia) are flagged `low_support`. All of it lives in `config.yaml → eval`, and
+`band_sweep_val.csv` justifies the targets.
+
+**Changing the policy needs no GPU:** `python scripts/evaluate.py --experiment X --from-logits` re-applies
+it to the saved logits and updates the model's MLflow run (notebook 04 does it for every model).
+
+**Grad-CAM on an already-trained model:** `gradcam_eval.py --experiment X` downloads `best.pt` and
+`calibration.json` from the model's MLflow run if they're not local (notebook 03, `MODE = "explain_only"`).
+The heatmap is never masked in the UI. If the model looks at the shoulder, the radiologist should see it.
 
 **Local use (Windows, GTX 1650 4 GB):**
 ```powershell
