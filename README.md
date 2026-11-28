@@ -157,12 +157,15 @@ result = p.predict("some_xray.png")               # findings + status + heatmaps
 **Report generator: the LLM writes prose, never the facts.** The model output becomes a structured
 *case*: positive / uncertain / negative findings, calibrated probabilities, Grad-CAM attention region
 (in patient orientation) and per-label reliability. The LLM (Groq `openai/gpt-oss-120b`; Groq retired
-`llama-3.3-70b-versatile` in August 2026) drafts the findings and impression as JSON. Guardrails then check:
+`llama-3.3-70b-versatile` in August 2026) drafts the findings and impression as JSON. Prompt v2 gives each finding its dataset baseline rate, because
+calibrated probabilities of rare findings are small: a flagged Edema at 0.08 is about 4× its 0.02 baseline.
+Guardrails then check:
 
 | Check | Catches |
 |---|---|
 | unsupported_finding | a finding the classifier did not flag (hallucination) |
 | omitted_finding | a flagged finding left out, or only mentioned negatively |
+| downgraded_finding | a flagged finding described as "unlikely" / "limited evidence" (seen with prompt v1 on rare findings) |
 | missing_hedge | an *uncertain* finding stated without hedging |
 | wrong_probability | any number that is not a case probability |
 | unsupported_location | left/right claims not backed by the Grad-CAM attention side |

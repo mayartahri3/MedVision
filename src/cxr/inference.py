@@ -65,7 +65,8 @@ class Predictor:
             findings.append({"label": lab, "probability": round(p, 4), "raw_probability": round(raw, 4),
                              "status": status, **{k: round(v, 4) for k, v in ops.items()},
                              # thresholds fitted on too few validation cases (e.g. Hernia)
-                             "low_support": bool(self.calib[lab].get("low_support", False)) if self.calib else False})
+                             "low_support": bool(self.calib[lab].get("low_support", False)) if self.calib else False,
+                "prevalence": self.calib[lab].get("val_prevalence") if self.calib else None})
         findings.sort(key=lambda f: f["probability"], reverse=True)
 
         if explain == "all":

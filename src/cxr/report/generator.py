@@ -91,7 +91,9 @@ def render_markdown(case: dict[str, Any], report: dict[str, Any], source: str) -
     lines += [f"{i}. {x}" for i, x in enumerate(report["impression"], 1)] or ["-"]
     if case["uncertain"]:                                    # always present, never LLM-written
         lines += ["", "## ⚠️ Uncertain findings (require radiologist attention)", ""]
-        lines += [f"- **{f['term']}**: probability {f['probability']:.2f}, inside the model's uncertainty band"
+        lines += [f"- **{f['term']}**: probability {f['probability']:.2f}"
+                  + (f" (dataset baseline {f['baseline_rate']:.2f})" if f.get("baseline_rate") else "")
+                  + ", inside the model's uncertainty band"
                   + (f"; attention over the {f['attention_region']}" if f.get("attention_region") else "")
                   for f in case["uncertain"]]
     if report.get("recommendations"):

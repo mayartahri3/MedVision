@@ -22,7 +22,8 @@ REFUSAL = ("The knowledge base does not contain enough information to answer thi
 
 SYSTEM = """You are a medical knowledge assistant for radiologists reviewing AI-flagged chest X-ray findings.
 Answer ONLY with information found in the numbered SOURCES.
-- Cite the supporting source after every sentence, like [1] or [2][3]. Use only numbers that exist.
+- Cite the supporting source after every sentence using square brackets exactly like [1] or [2][3].
+  Use only numbers that exist. Do not use any other citation style.
 - If the sources do not answer the question, reply exactly: "INSUFFICIENT_EVIDENCE".
 - Do not give patient-specific diagnoses, treatment decisions or medication doses.
 - If CASE findings are given, they are preliminary AI outputs, not confirmed diagnoses.
@@ -42,6 +43,7 @@ class Answer:
     best_dense: float = 0.0
     best_sparse: float = 0.0
     retrieval_query: str = ""
+    raw_responses: list[str] = field(default_factory=list)
     latency_s: float = 0.0
     prompt_tokens: int = 0
     completion_tokens: int = 0
@@ -96,12 +98,14 @@ class KnowledgeAssistant:
         messages = [{"role": "system", "content": SYSTEM},
                     {"role": "user", "content": f"{case_txt}SOURCES:\n{src}\n\nQUESTION: {question}"}]
 
-        attempts, violations, text, tok = 0, [], "", [0, 0]
+        attempts, violations, text, tok, raws = 0, [], "", [0, 0], []
+        base["raw_responses"] = raws
         for attempt in range(2):
             attempts += 1
             resp = self.llm.chat(messages)
             tok[0] += resp.prompt_tokens; tok[1] += resp.completion_tokens
-            text = resp.text.strip()
+            raws.append(resp.text)
+            text = normalize_citations(resp.text.strip())
             if "INSUFFICIENT_EVIDENCE" in text:
                 return Answer(answer=REFUSAL, citations=[], refused=True, reason="llm_insufficient_evidence",
                               attempts=attempts, latency_s=time.time() - t0, prompt_tokens=tok[0],
@@ -122,6 +126,31 @@ class KnowledgeAssistant:
                                                                   "publisher", "note")}} for n in used]
         return Answer(answer=text, citations=citations, refused=False, attempts=attempts,
                       latency_s=time.time() - t0, prompt_tokens=tok[0], completion_tokens=tok[1], **base)
+
+
+def normalize_citations(text: str) -> str:
+    """Canonical [n] citations from the formats LLMs actually produce.
+
+    【1】, 【1†source】, [1†L3-L5], [1, 2], [1-3], [Source 1], [S1], (Source 2) -> [1][2]...
+    """
+    def expand(body: str) -> str:
+        nums: list[int] = []
+        for part in re.split(r"\s*[,;]\s*|\s+and\s+", body):
+            part = re.sub(r"^(?:source|src|s|ref)\s*", "", part.strip(), flags=re.I)
+            m = re.fullmatch(r"(\d+)\s*[-–]\s*(\d+)", part)
+            if m and int(m.group(2)) - int(m.group(1)) < 10:
+                nums += list(range(int(m.group(1)), int(m.group(2)) + 1))
+            elif re.fullmatch(r"\d+", part):
+                nums.append(int(part))
+            else:
+                return ""
+        return "".join(f"[{n}]" for n in nums)
+
+    text = re.sub(r"【\s*([^】]*?)\s*】", lambda m: expand(m.group(1).split("†")[0]) or m.group(0), text)
+    text = re.sub(r"\[\s*([^\]]*?\d[^\]]*?)\s*\]", lambda m: expand(m.group(1).split("†")[0]) or m.group(0), text)
+    text = re.sub(r"\((?:source|sources|ref)\s*([\d,\s\-–and]+)\)", lambda m: expand(m.group(1)) or m.group(0),
+                  text, flags=re.I)
+    return text
 
 
 def check_citations(text: str, n_sources: int) -> list[str]:

@@ -78,7 +78,11 @@ def build_case(findings: list[dict[str, Any]], cfg: dict[str, Any],
         lab = f["label"]
         reg = attention_region(heatmaps.get(lab)) if lab in heatmaps else None
         auc = label_auroc.get(lab)
+        prev = f.get("prevalence")
         return {"label": lab, "term": term(lab), "probability": round(float(f["probability"]), 2),
+                # dataset baseline: a flagged 0.08 for a 2%-prevalence finding is ~4x the usual rate
+                "baseline_rate": round(float(prev), 2) if prev else None,
+                "times_baseline": round(float(f["probability"]) / prev, 1) if prev else None,
                 "status": f["status"], "attention_region": reg["text"] if reg else None,
                 "attention_side": reg["side"] if reg else None,
                 "low_support": bool(f.get("low_support", False)),
@@ -116,5 +120,5 @@ def findings_from_probabilities(probs: dict[str, float], calibration: dict[str, 
         c = calibration["per_label"][lab]
         status = "negative" if p < c["t_low"] else "positive" if p >= c["t_high"] else "uncertain"
         out.append({"label": lab, "probability": float(p), "status": status,
-                    "low_support": bool(c.get("low_support", False))})
+                    "low_support": bool(c.get("low_support", False)), "prevalence": c.get("val_prevalence")})
     return out

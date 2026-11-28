@@ -66,6 +66,7 @@ def evaluate_logits(lv: np.ndarray, yv: np.ndarray, lt: np.ndarray, yt: np.ndarr
                                    "t_low": round(band["t_low"], 5), "t_high": round(band["t_high"], 5),
                                    "target_sensitivity": sens, "target_specificity": spec,
                                    "val_auroc": safe_auc(yv[:, i], pv[:, i]), "n_val_positives": n_val_pos,
+                                   "val_prevalence": round(n_val_pos / max(len(yv), 1), 4),
                                    # too few val positives -> thresholds statistically unstable
                                    "low_support": n_val_pos < ecfg.get("min_val_positives", 0)}
     (out / "calibration.json").write_text(json.dumps(calib, indent=2))

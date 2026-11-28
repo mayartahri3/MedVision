@@ -36,7 +36,7 @@ from cxr.report.case import build_case, findings_from_probabilities  # noqa: E40
 from cxr.report.generator import ReportGenerator  # noqa: E402
 from cxr.report.prompt import prompt_hash  # noqa: E402
 
-VIOLATION_TYPES = ["unsupported_finding", "omitted_finding", "missing_hedge", "wrong_probability",
+VIOLATION_TYPES = ["unsupported_finding", "omitted_finding", "downgraded_finding", "missing_hedge", "wrong_probability",
                    "unsupported_location", "forbidden_content", "bad_recommendation", "schema"]
 
 

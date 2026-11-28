@@ -12,7 +12,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 from cxr.config import load_config  # noqa: E402
 from cxr.llm import ChatLLM, LLMError, MockLLM, parse_json  # noqa: E402
-from cxr.rag.assistant import KnowledgeAssistant, check_citations, mock_rag_responder  # noqa: E402
+from cxr.rag.assistant import (KnowledgeAssistant, check_citations, mock_rag_responder,  # noqa: E402
+                               normalize_citations)
 from cxr.rag.index import HybridIndex, chunk_documents  # noqa: E402
 from cxr.rag.ingest import ingest_all, parse_ncbi_html  # noqa: E402
 from cxr.report.case import attention_region, build_case, findings_from_probabilities  # noqa: E402
@@ -63,6 +64,7 @@ def test_findings_from_probabilities():
     ("Pleural effusion, 0.93. Possible pneumonia, 0.18.", "wrong_probability"),
     ("Left pleural effusion, 0.71. Possible pneumonia, 0.18.", "unsupported_location"),
     ("Pleural effusion, 0.71. Possible pneumonia, 0.18. Start antibiotics.", "forbidden_content"),
+    ("Limited evidence of pleural effusion, 0.71. Possible pneumonia, 0.18.", "downgraded_finding"),
 ])
 def test_guardrails_detect(text, vtype):
     v = validate({"findings": text, "impression": [], "recommendations": []}, _case())
@@ -196,3 +198,28 @@ def test_check_citations():
     assert check_citations("Fluid in the pleural space [1]. It blunts angles [2].", 2) == []
     assert "no citations" in check_citations("No cites at all in this sentence.", 2)
     assert any("non-existent" in p for p in check_citations("Claim one here [3].", 2))
+
+
+def test_normalize_citations_from_real_llm_styles():
+    for raw in ["Fluid in the pleural space 【1】. It blunts angles 【2†L10-L15】.",
+                "Fluid in the pleural space [1, 2]. It blunts angles [2-3].",
+                "Fluid in the pleural space [Source 1]. It blunts angles (Source 2).",
+                "Fluid in the pleural space [1†L5]. It blunts angles [S2]."]:
+        assert check_citations(normalize_citations(raw), 3) == [], raw
+
+
+def test_assistant_accepts_gpt_oss_citations_and_keeps_raw(kb):
+    cfg, idx = kb
+    llm = MockLLM(lambda m: "A pleural effusion is fluid in the pleural space 【1】. Light criteria classify it 【2】.")
+    a = KnowledgeAssistant(idx, llm, cfg).ask("What is a pleural effusion?")
+    assert not a.refused and a.attempts == 1 and "【1】" in a.raw_responses[0]
+
+
+def test_baseline_rate_in_case_and_allowed_numbers():
+    f = [{"label": "Edema", "probability": 0.08, "status": "positive", "prevalence": 0.02}]
+    c = build_case(f, CFG)
+    assert c["positive"][0]["baseline_rate"] == 0.02 and c["positive"][0]["times_baseline"] == 4.0
+    ok = {"findings": "The model flags pulmonary edema for review (probability 0.08, about 4 times the dataset "
+                      "baseline of 0.02).", "impression": ["Flagged by the AI model: pulmonary edema."],
+          "recommendations": []}
+    assert validate(ok, c) == []

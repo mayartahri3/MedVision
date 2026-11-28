@@ -9,11 +9,16 @@ def _loc(f: dict[str, Any]) -> str:
     return f" (model attention over the {f['attention_region']})" if f.get("attention_region") else ""
 
 
+def _base(f: dict[str, Any]) -> str:
+    return f", dataset baseline {f['baseline_rate']:.2f}" if f.get("baseline_rate") else ""
+
+
 def template_report(case: dict[str, Any]) -> dict[str, Any]:
     sentences, impression = [], []
     for f in case["positive"]:
-        sentences.append(f"Findings suggestive of {f['term']}{_loc(f)}, model probability {f['probability']:.2f}.")
-        impression.append(f"AI-suggested {f['term']}.")
+        sentences.append(f"The model flags {f['term']} for review{_loc(f)} "
+                         f"(probability {f['probability']:.2f}{_base(f)}).")
+        impression.append(f"Flagged by the AI model: {f['term']}.")
     for f in case["uncertain"]:
         sentences.append(f"Possible {f['term']}{_loc(f)}; this cannot be excluded "
                          f"(model probability {f['probability']:.2f}, indeterminate).")

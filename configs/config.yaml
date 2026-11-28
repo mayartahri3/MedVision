@@ -153,7 +153,7 @@ llm:
     ollama: {base_url: "http://localhost:11434/v1", api_key_env: null}
 
 report:
-  prompt_version: v1
+  prompt_version: v2      # v2: 'flagged' wording + baseline-rate context (v1 under-stated rare positives)
   max_retries: 1           # one corrective retry when guardrails fail, then template fallback
   weak_label_auroc: 0.75   # labels below this test AUROC get an explicit reliability caveat
   allowed_recommendations:
@@ -172,6 +172,7 @@ rag:
   overlap_words: 40
   top_k: 5
   retrieval: hybrid        # dense | sparse | hybrid (reciprocal rank fusion)
-  min_relevance: 0.55      # best dense cosine below this -> "insufficient evidence" (bge scores run high; rag_eval suggests a value)
+  min_relevance: 0.70      # best dense cosine below this -> refusal. rag_eval (2026-11-28): in-scope min 0.754,
+                           # out-of-scope max 0.655 -> 0.70 sits between both with a margin
   min_relevance_sparse: 0.08   # same, when the embedder is tfidf
   qa_eval: data/knowledge/qa_eval.yaml

@@ -128,6 +128,9 @@ def test_evaluate_logits_end_to_end(tmp_path):
     s = evaluate_logits(lv, yv, lt, yt, df, labels, cfg, tmp_path, {"model_name": "toy"}, log_to_mlflow=False)
     assert 0.75 < s["test_mean_auroc_14"] < 0.9
     assert s["test_mean_ece_calibrated"] < s["test_mean_ece_raw"]
+    import json as _json
+    cal = _json.loads((tmp_path / "calibration.json").read_text())["per_label"]
+    assert 0.1 < cal["Cardiomegaly"]["val_prevalence"] < 0.3              # baseline rate for the report
     for f in ("calibration.json", "logits.npz", "eval_report.md", "band_sweep_val.csv", "status_focus.png"):
         assert (tmp_path / f).exists(), f
 
