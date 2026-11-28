@@ -18,3 +18,10 @@ torchxrayvision   # optional: anatomy segmentation for the Grad-CAM thorax check
 # Tracking
 mlflow>=2.10
 dvc>=3.0
+
+# Phase 3 - generative AI + RAG
+requests
+beautifulsoup4
+pypdf
+sentence-transformers   # dense retrieval (BAAI/bge-small-en-v1.5); "tfidf" works without it
+faiss-cpu               # optional: FAISS index (exact NumPy search otherwise)

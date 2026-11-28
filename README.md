@@ -14,7 +14,7 @@ See [`docs/SCOPE.md`](docs/SCOPE.md) for scope, label decisions and success crit
 |---|---|---|
 | 1. Foundations | 1 Scope & setup · 2 Data & EDA · 3 Preprocessing | ✅ code ready |
 | 2. Model | 4 Training · 5 Evaluation & calibration · 6 Grad-CAM, multi-model experiments | ✅ baseline trained (test AUROC 0.8075); experiments ready |
-| 3. Generative AI | 7 Report generation · 8 RAG assistant | ⏳ |
+| 3. Generative AI | 7 Report generation · 8 RAG assistant | ✅ code ready |
 | 4. Application | 9 FastAPI + dashboard · 10 Docker, CI, docs | ⏳ |
 
 ## Repository layout
@@ -48,6 +48,16 @@ scripts/ensemble.py        ensemble of evaluated experiments (from MLflow, no GP
 scripts/compare_runs.py    leaderboard + charts as a "model-comparison" MLflow run
 notebooks/03_experiments_kaggle.ipynb   one experiment per Kaggle commit (GPU)
 notebooks/04_compare_and_ensemble.ipynb ensemble + comparison (CPU)
+src/cxr/llm.py             OpenAI-compatible client (Groq default, OpenAI, Ollama) + offline mock
+src/cxr/report/            case builder, prompt, guardrails, deterministic template, generator
+src/cxr/rag/               ingestion (NCBI / local files), chunking, hybrid index, cited assistant
+data/knowledge/sources.yaml  trusted sources (StatPearls, CC BY-NC-ND 4.0) with label coverage
+data/knowledge/qa_eval.yaml  RAG evaluation questions (in-scope + out-of-scope)
+scripts/build_knowledge_base.py  Step 8a - ingest + index, logged to MLflow
+scripts/rag_eval.py        Step 8b - retrieval ablation, relevance gate, cited answers
+scripts/report_eval.py     Step 7b - guardrail violations, fallbacks, agreement with ground truth
+scripts/demo_report.py     one X-ray end to end: prediction, heatmaps, report, cited Q&A
+notebooks/05_phase3_genai.ipynb  Phase 3 on Kaggle (CPU)
 tests/                     pytest unit tests
 ```
 
@@ -141,6 +151,45 @@ from cxr.inference import Predictor
 p = Predictor("best.pt", "calibration.json")      # applies TTA automatically if it was used in evaluation
 result = p.predict("some_xray.png")               # findings + status + heatmaps
 ```
+
+## Phase 3: generative AI (Steps 7–8)
+
+**Report generator: the LLM writes prose, never the facts.** The model output becomes a structured
+*case*: positive / uncertain / negative findings, calibrated probabilities, Grad-CAM attention region
+(in patient orientation) and per-label reliability. The LLM (Groq `openai/gpt-oss-120b`; Groq retired
+`llama-3.3-70b-versatile` in August 2026) drafts the findings and impression as JSON. Guardrails then check:
+
+| Check | Catches |
+|---|---|
+| unsupported_finding | a finding the classifier did not flag (hallucination) |
+| omitted_finding | a flagged finding left out, or only mentioned negatively |
+| missing_hedge | an *uncertain* finding stated without hedging |
+| wrong_probability | any number that is not a case probability |
+| unsupported_location | left/right claims not backed by the Grad-CAM attention side |
+| forbidden_content | treatment, medication, procedures, "confirmed"/"definitely" |
+| bad_recommendation | recommendations outside the allowed list |
+
+On failure: one corrective retry, then a **deterministic template** that always passes. The
+uncertainty warnings, limitations and disclaimer are never LLM-written. Every generation (case, prompt
+version, raw drafts, violations, final report) is saved in `reports.jsonl` and logged to MLflow.
+
+**Knowledge assistant (RAG).** 13 open sources (StatPearls via NCBI Bookshelf, CC BY-NC-ND 4.0, plus an
+IDKD chest-radiograph chapter) covering 13 of the 15 findings (gaps: Infiltration, Pleural thickening).
+Section-aware chunks, hybrid retrieval (BGE embeddings + TF-IDF with reciprocal rank fusion), then:
+- **relevance gate**: nothing relevant enough → refusal, no LLM call
+- **mandatory citations**: every sentence cites a source `[n]`; invalid or missing citations get one retry,
+  then the assistant shows the sources instead of an unverified answer
+- **case-aware**: "what does this finding mean?" retrieves on the case's flagged findings
+
+**Run it (CPU is enough, locally or on Kaggle):**
+```powershell
+$env:GROQ_API_KEY="..."              # free key: console.groq.com
+python scripts/build_knowledge_base.py
+python scripts/rag_eval.py
+python scripts/report_eval.py --experiment efficientnet_v2_s_320 --n 60
+python scripts/demo_report.py --image some_xray.png --experiment efficientnet_v2_s_320 --ask "What does this finding mean?"
+```
+Set `llm.provider: mock` in `config.yaml` to run everything offline (deterministic answers).
 
 ## Data versioning (DVC) and tracking (MLflow)
 ```bash

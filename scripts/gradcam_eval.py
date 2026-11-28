@@ -84,16 +84,9 @@ def main() -> None:
     ckpt = args.checkpoint or Path(cfg["train"]["checkpoint_dir"]) / "best.pt"
     calib = args.calibration or Path(cfg["eval"]["out_dir"]) / "calibration.json"
     if not Path(ckpt).exists():  # model trained in an earlier session: fetch it from its MLflow run
-        from cxr.tracking import find_evaluated_run, run_id_file, setup_mlflow
-        setup_mlflow(cfg)
-        args.run_id = args.run_id or find_evaluated_run(cfg["experiment"]["name"], cfg["mlflow"]["experiment"])
-        print(f"Downloading checkpoint + calibration from MLflow run {args.run_id}")
-        ckpt = mlflow.artifacts.download_artifacts(run_id=args.run_id, artifact_path="checkpoint/best.pt",
-                                                   dst_path=str(Path(cfg["train"]["checkpoint_dir"]).parent))
-        calib = mlflow.artifacts.download_artifacts(run_id=args.run_id, artifact_path="eval/calibration.json",
-                                                    dst_path=str(Path(cfg["eval"]["out_dir"]).parent))
-        run_id_file(cfg).parent.mkdir(parents=True, exist_ok=True)
-        run_id_file(cfg).write_text(args.run_id)
+        from cxr.tracking import fetch_model_artifacts
+        art = fetch_model_artifacts(cfg, args.run_id)
+        ckpt, calib, args.run_id = art["checkpoint"], art["calibration"], art["run_id"]
     pred = Predictor(ckpt, calib if Path(calib).exists() else None)
     size = pred.pp["image_size"]
 

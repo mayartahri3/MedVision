@@ -173,3 +173,27 @@ def load_eval_logits(run_id: str | None, local_dir: str | Path | None) -> tuple[
         cal = Path(mlflow.artifacts.download_artifacts(run_id=run_id, artifact_path="eval/calibration.json"))
     meta = json.loads(cal.read_text()) if cal.exists() else {}
     return dict(np.load(npz, allow_pickle=True)), meta
+
+
+def fetch_model_artifacts(cfg: dict[str, Any], run_id: str | None = None) -> dict[str, Path | str | None]:
+    """best.pt + calibration.json (+ metrics_test.csv) of an experiment: local if present, else MLflow."""
+    ckpt = Path(cfg["train"]["checkpoint_dir"]) / "best.pt"
+    calib = Path(cfg["eval"]["out_dir"]) / "calibration.json"
+    metrics = Path(cfg["eval"]["out_dir"]) / "metrics_test.csv"
+    if ckpt.exists() and calib.exists():
+        return {"checkpoint": ckpt, "calibration": calib, "metrics": metrics if metrics.exists() else None,
+                "run_id": run_id or (run_id_file(cfg).read_text().strip() if run_id_file(cfg).exists() else None)}
+    setup_mlflow(cfg)
+    run_id = run_id or find_evaluated_run(cfg["experiment"]["name"], cfg["mlflow"]["experiment"])
+    print(f"Downloading model artifacts from MLflow run {run_id}")
+    dl = lambda art, dst: Path(mlflow.artifacts.download_artifacts(run_id=run_id, artifact_path=art,  # noqa: E731
+                                                                   dst_path=str(dst)))
+    ckpt = dl("checkpoint/best.pt", Path(cfg["train"]["checkpoint_dir"]).parent)
+    calib = dl("eval/calibration.json", Path(cfg["eval"]["out_dir"]).parent)
+    try:
+        metrics = dl("eval/metrics_test.csv", Path(cfg["eval"]["out_dir"]).parent)
+    except Exception:
+        metrics = None
+    run_id_file(cfg).parent.mkdir(parents=True, exist_ok=True)
+    run_id_file(cfg).write_text(run_id)
+    return {"checkpoint": ckpt, "calibration": calib, "metrics": metrics, "run_id": run_id}

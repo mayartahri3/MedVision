@@ -1,0 +1,184 @@
+"""Phase 3 tests - fully offline (mock LLM, TF-IDF embedder, fixture HTML pages)."""
+import json
+import shutil
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+from cxr.config import load_config  # noqa: E402
+from cxr.llm import ChatLLM, LLMError, MockLLM, parse_json  # noqa: E402
+from cxr.rag.assistant import KnowledgeAssistant, check_citations, mock_rag_responder  # noqa: E402
+from cxr.rag.index import HybridIndex, chunk_documents  # noqa: E402
+from cxr.rag.ingest import ingest_all, parse_ncbi_html  # noqa: E402
+from cxr.report.case import attention_region, build_case, findings_from_probabilities  # noqa: E402
+from cxr.report.generator import ReportGenerator  # noqa: E402
+from cxr.report.guardrails import validate  # noqa: E402
+from cxr.report.template import mock_report_responder, template_report  # noqa: E402
+
+CFG = load_config()
+FIX = ROOT / "tests" / "fixtures" / "knowledge"
+
+
+def _case(**kw):
+    cam = np.zeros((10, 10)); cam[7, 1:3] = 1.0                    # image-left lower = patient RIGHT lower
+    findings = kw.get("findings") or [
+        {"label": "Effusion", "probability": 0.71, "status": "positive"},
+        {"label": "Pneumonia", "probability": 0.18, "status": "uncertain"},
+        {"label": "Cardiomegaly", "probability": 0.03, "status": "negative"}]
+    return build_case(findings, CFG, heatmaps={"Effusion": cam}, label_auroc={"Pneumonia": 0.74})
+
+
+# ------------------------------------------------------------------ case / attention
+def test_attention_region_uses_patient_orientation():
+    cam = np.zeros((10, 10)); cam[1, 8] = 1.0                        # image right, top
+    assert attention_region(cam)["text"] == "left upper zone"
+    cam = np.zeros((10, 10)); cam[5, 1] = 1.0; cam[5, 8] = 1.0
+    assert attention_region(cam)["side"] == "bilateral"
+
+
+def test_case_groups_and_limitations():
+    c = _case()
+    assert [f["label"] for f in c["positive"]] == ["Effusion"]
+    assert c["positive"][0]["attention_region"] == "right lower zone"
+    assert any("Pneumonia" in x for x in c["limitations"])          # weak-AUROC caveat
+
+
+def test_findings_from_probabilities():
+    cal = {"per_label": {"A": {"t_low": 0.1, "t_high": 0.5}, "B": {"t_low": 0.1, "t_high": 0.5, "low_support": True}}}
+    st = {f["label"]: (f["status"], f["low_support"]) for f in findings_from_probabilities({"A": 0.3, "B": 0.6}, cal)}
+    assert st == {"A": ("uncertain", False), "B": ("positive", True)}
+
+
+# ------------------------------------------------------------------ guardrails
+@pytest.mark.parametrize("text,vtype", [
+    ("Findings suggestive of pleural effusion, 0.71. Possible pneumonia, 0.18. Pneumothorax is present.",
+     "unsupported_finding"),
+    ("Findings suggestive of pleural effusion, 0.71.", "omitted_finding"),
+    ("Pleural effusion, 0.71. Pneumonia is seen, 0.18.", "missing_hedge"),
+    ("Pleural effusion, 0.93. Possible pneumonia, 0.18.", "wrong_probability"),
+    ("Left pleural effusion, 0.71. Possible pneumonia, 0.18.", "unsupported_location"),
+    ("Pleural effusion, 0.71. Possible pneumonia, 0.18. Start antibiotics.", "forbidden_content"),
+])
+def test_guardrails_detect(text, vtype):
+    v = validate({"findings": text, "impression": [], "recommendations": []}, _case())
+    assert vtype in {x["type"] for x in v}, v
+
+
+def test_guardrails_accept_good_report_and_negations():
+    good = {"findings": "Findings suggestive of pleural effusion (model attention over the right lower zone), "
+                        "probability 0.71. Possible pneumonia cannot be excluded (0.18). No pneumothorax or "
+                        "cardiomegaly suggested.",
+            "impression": ["AI-suggested pleural effusion."],
+            "recommendations": ["Correlate with clinical findings."]}
+    assert validate(good, _case()) == []
+    assert validate({"findings": 1}, _case())[0]["type"] == "schema"
+    bad_rec = dict(good, recommendations=["Perform CT tomorrow."])
+    assert {x["type"] for x in validate(bad_rec, _case())} == {"bad_recommendation"}
+
+
+def test_template_always_passes_guardrails():
+    rng = np.random.default_rng(0)
+    labels = list(CFG["labels"]["nih"]) + ["Lung_Opacity"]
+    for _ in range(40):
+        f = [{"label": l, "probability": float(rng.random()), "status": rng.choice(["positive", "uncertain", "negative"],
+              p=[.1, .15, .75])} for l in labels]
+        c = build_case(f, CFG)
+        assert validate(template_report(c), c) == []
+
+
+# ------------------------------------------------------------------ generator
+def test_generator_retry_then_success():
+    good = mock_report_responder
+    answers = iter(['{"findings": "Pneumothorax.", "impression": [], "recommendations": []}'])
+    llm = MockLLM(lambda m: next(answers, None) or good(m))
+    r = ReportGenerator(llm, CFG).generate(_case())
+    assert r.source == "llm_after_retry" and r.attempts == 2 and r.violations_final == []
+    assert "Your report broke these rules" in llm.calls[1][-1]["content"]
+
+
+def test_generator_fallback_on_llm_error_and_garbage():
+    class Down:
+        model = "down"
+        def chat(self, *a, **k):
+            raise LLMError("503")
+    r = ReportGenerator(Down(), CFG).generate(_case())
+    assert r.source == "template_fallback" and r.error and r.violations_final == []
+    r = ReportGenerator(MockLLM(lambda m: "not json at all"), CFG).generate(_case())
+    assert r.source == "template_fallback" and r.violations_first[0]["type"] == "schema"
+    assert "Uncertain findings" in r.markdown and "not a medical device" in r.markdown
+
+
+def test_parse_json_and_missing_key(monkeypatch):
+    assert parse_json('```json\n{"a": 1}\n```') == {"a": 1}
+    assert parse_json('Here you go: {"a": 2} thanks') == {"a": 2}
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    with pytest.raises(LLMError):
+        ChatLLM(CFG["llm"])
+
+
+# ------------------------------------------------------------------ RAG
+def test_parse_ncbi_html_cleans_and_drops_references():
+    r = parse_ncbi_html((FIX / "fx-effusion.html").read_text())
+    text = " ".join(p for s in r["sections"] for p in s["paragraphs"])
+    assert "[1]" not in text and "reference that must be dropped" not in text
+    assert "CC BY-NC-ND 4.0" in r["license_text"] and r["last_update"] == "August 12, 2024"
+
+
+@pytest.fixture()
+def kb(tmp_path):
+    (tmp_path / "raw").mkdir()
+    for f in FIX.glob("*.html"):
+        shutil.copy(f, tmp_path / "raw" / f.name)
+    docs = ["fx-effusion", "fx-pneumothorax"]
+    (tmp_path / "sources.yaml").write_text(yaml.safe_dump({"defaults": {"license": "CC BY-NC-ND 4.0"}, "sources": [
+        {"doc_id": d, "title": d, "url": f"https://example.org/{d}", "labels": []} for d in docs]}))
+    cfg = json.loads(json.dumps(CFG))
+    cfg["rag"].update(manifest="sources.yaml", docs_dir="docs", raw_dir="raw", embedder="tfidf")
+    status = ingest_all(cfg, tmp_path)
+    assert all(s["status"] == "ok" for s in status)
+    idx = HybridIndex.build(chunk_documents(tmp_path / "docs", 180, 40), "tfidf")
+    idx.save(tmp_path / "index")
+    return cfg, HybridIndex.load(tmp_path / "index")
+
+
+def test_index_retrieves_and_roundtrips(kb):
+    cfg, idx = kb
+    for mode in ("dense", "sparse", "hybrid"):
+        assert idx.search("tension pneumothorax mediastinum", 1, mode)[0]["doc_id"] == "fx-pneumothorax"
+    assert idx.meta["n_docs"] == 2
+
+
+def test_assistant_refuses_without_calling_llm(kb):
+    cfg, idx = kb
+    llm = MockLLM(mock_rag_responder)
+    a = KnowledgeAssistant(idx, llm, cfg).ask("How do I reset a Wi-Fi router?")
+    assert a.refused and a.reason == "low_relevance" and llm.calls == []
+
+
+def test_assistant_cites_and_validates(kb):
+    cfg, idx = kb
+    a = KnowledgeAssistant(idx, MockLLM(mock_rag_responder), cfg).ask("What is a pleural effusion?")
+    assert not a.refused and a.citations and a.citations[0]["doc_id"] == "fx-effusion"
+    bad = KnowledgeAssistant(idx, MockLLM(lambda m: "Effusion is fluid [9]. More text here without cite."), cfg)
+    r = bad.ask("What is a pleural effusion?")
+    assert r.refused and r.reason == "citation_check_failed" and r.attempts == 2
+    ins = KnowledgeAssistant(idx, MockLLM(lambda m: "INSUFFICIENT_EVIDENCE"), cfg).ask("What is a pleural effusion?")
+    assert ins.refused and ins.reason == "llm_insufficient_evidence"
+
+
+def test_case_aware_query(kb):
+    cfg, idx = kb
+    case = {"positive": [{"term": "pleural effusion", "status": "positive", "probability": 0.7}], "uncertain": []}
+    a = KnowledgeAssistant(idx, MockLLM(mock_rag_responder), cfg).ask("What does this finding mean?", case)
+    assert "pleural effusion" in a.retrieval_query and a.citations[0]["doc_id"] == "fx-effusion"
+
+
+def test_check_citations():
+    assert check_citations("Fluid in the pleural space [1]. It blunts angles [2].", 2) == []
+    assert "no citations" in check_citations("No cites at all in this sentence.", 2)
+    assert any("non-existent" in p for p in check_citations("Claim one here [3].", 2))

@@ -1,0 +1,35 @@
+# RAG evaluation set.
+# in_scope: the expected source(s) contain the answer -> retrieval must find them, the assistant must answer.
+# out_of_scope: nothing in the knowledge base answers it -> the assistant must refuse.
+in_scope:
+  - {q: "What is a pleural effusion?", docs: [sp-pleural-effusion]}
+  - {q: "How are transudative and exudative pleural effusions distinguished?", docs: [sp-pleural-effusion]}
+  - {q: "What is the difference between a simple and a tension pneumothorax?", docs: [sp-pneumothorax]}
+  - {q: "What are risk factors for primary spontaneous pneumothorax?", docs: [sp-pneumothorax]}
+  - {q: "How is cardiomegaly defined on a chest radiograph?", docs: [sp-cardiomegaly]}
+  - {q: "Which conditions can cause an enlarged heart?", docs: [sp-cardiomegaly]}
+  - {q: "What are the types of atelectasis?", docs: [sp-atelectasis]}
+  - {q: "What is the difference between obstructive and nonobstructive atelectasis?", docs: [sp-atelectasis]}
+  - {q: "Which pathogens commonly cause community-acquired pneumonia?", docs: [sp-cap]}
+  - {q: "How is community-acquired pneumonia diagnosed?", docs: [sp-cap]}
+  - {q: "What is the difference between cardiogenic and noncardiogenic pulmonary edema?", docs: [sp-pulmonary-edema]}
+  - {q: "What are the clinical features of pulmonary edema?", docs: [sp-pulmonary-edema]}
+  - {q: "What size defines a solitary pulmonary nodule?", docs: [sp-solitary-nodule]}
+  - {q: "Which guidelines are used to evaluate pulmonary nodules?", docs: [sp-solitary-nodule]}
+  - {q: "What are the risk factors for emphysema?", docs: [sp-emphysema]}
+  - {q: "What are the pathological subtypes of emphysema?", docs: [sp-emphysema]}
+  - {q: "What is idiopathic pulmonary fibrosis?", docs: [sp-ild]}
+  - {q: "What are the main categories of interstitial lung disease?", docs: [sp-ild]}
+  - {q: "What are the types of hiatal hernia?", docs: [sp-hiatal-hernia]}
+  - {q: "What symptoms can a hiatal hernia cause?", docs: [sp-hiatal-hernia]}
+  - {q: "What are the subtypes of non-small cell lung cancer?", docs: [sp-nsclc]}
+  - {q: "What is the main risk factor for lung cancer?", docs: [sp-nsclc, sp-solitary-nodule]}
+  - {q: "What technical quality factors should be checked before interpreting a chest radiograph?", docs: [idkd-chest-radiograph]}
+  - {q: "Which structures should be evaluated systematically on a chest radiograph?", docs: [idkd-chest-radiograph]}
+  - {q: "How many lobes does each lung have?", docs: [sp-lung-anatomy]}
+out_of_scope:
+  - {q: "What is the first-line treatment of open-angle glaucoma?"}
+  - {q: "How do I reset a Wi-Fi router?"}
+  - {q: "Who won the 2018 football World Cup?"}
+  - {q: "What insulin dose is recommended for type 1 diabetes?"}
+  - {q: "How is a fractured femur repaired surgically?"}

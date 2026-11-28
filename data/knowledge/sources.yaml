@@ -1,0 +1,30 @@
+# ---------------------------------------------------------------
+# Knowledge base sources (trusted, openly licensed, attributable).
+# StatPearls (NCBI Bookshelf) is distributed under CC BY-NC-ND 4.0:
+# non-commercial use with attribution; excerpts are shown verbatim, never altered.
+# IDs verified on 2026-11-28. `labels` = model findings each source covers.
+# Add your own files: put them in data/knowledge/raw/ and add an entry with `file:`.
+# ---------------------------------------------------------------
+defaults:
+  publisher: "StatPearls Publishing, via NCBI Bookshelf (National Library of Medicine)"
+  license: "CC BY-NC-ND 4.0"
+
+sources:
+  - {doc_id: sp-pleural-effusion, title: "Pleural Effusion", url: "https://www.ncbi.nlm.nih.gov/books/NBK448189/", labels: [Effusion]}
+  - {doc_id: sp-pneumothorax, title: "Pneumothorax", url: "https://www.ncbi.nlm.nih.gov/books/NBK441885/", labels: [Pneumothorax]}
+  - {doc_id: sp-atelectasis, title: "Atelectasis (Nursing)", url: "https://www.ncbi.nlm.nih.gov/books/NBK572133/", labels: [Atelectasis]}
+  - {doc_id: sp-cardiomegaly, title: "Cardiomegaly", url: "https://www.ncbi.nlm.nih.gov/books/NBK542296/", labels: [Cardiomegaly]}
+  - {doc_id: sp-cap, title: "Community-Acquired Pneumonia", url: "https://www.ncbi.nlm.nih.gov/books/NBK430749/", labels: [Pneumonia, Consolidation, Lung_Opacity]}
+  - {doc_id: sp-pulmonary-edema, title: "Pulmonary Edema", url: "https://www.ncbi.nlm.nih.gov/books/NBK557611/", labels: [Edema]}
+  - {doc_id: sp-solitary-nodule, title: "Solitary Pulmonary Nodule", url: "https://www.ncbi.nlm.nih.gov/books/NBK556143/", labels: [Nodule, Mass]}
+  - {doc_id: sp-emphysema, title: "Emphysema (archived)", url: "https://www.ncbi.nlm.nih.gov/books/NBK482217/", labels: [Emphysema],
+     note: "Archived on NCBI (historical reference); kept for definitions, flagged in citations."}
+  - {doc_id: sp-ild, title: "Interstitial Lung Disease", url: "https://www.ncbi.nlm.nih.gov/books/NBK541084/", labels: [Fibrosis]}
+  - {doc_id: sp-hiatal-hernia, title: "Hiatal Hernia", url: "https://www.ncbi.nlm.nih.gov/books/NBK562200/", labels: [Hernia]}
+  - {doc_id: sp-nsclc, title: "Non-Small Cell Lung Cancer", url: "https://www.ncbi.nlm.nih.gov/books/NBK562307/", labels: [Mass]}
+  - {doc_id: sp-lung-anatomy, title: "Anatomy, Thorax, Lungs", url: "https://www.ncbi.nlm.nih.gov/books/NBK470197/", labels: []}
+  - {doc_id: idkd-chest-radiograph, title: "Chest Radiographic Analysis (IDKD 2019)", url: "https://www.ncbi.nlm.nih.gov/books/NBK553874/",
+     publisher: "Springer (IDKD Springer Series), via NCBI Bookshelf", license: "as stated on the source page (captured at ingestion)", labels: []}
+
+# Model findings without a dedicated source: the assistant says so instead of guessing.
+coverage_gaps: [Infiltration, Pleural_Thickening]

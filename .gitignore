@@ -19,3 +19,8 @@ mlartifacts/
 checkpoints/
 *.pt
 *.onnx
+
+# Phase 3 generated data (rebuilt by scripts/build_knowledge_base.py)
+data/knowledge/docs/
+data/knowledge/index/
+demo/
