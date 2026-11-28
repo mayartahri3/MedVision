@@ -48,8 +48,12 @@ def load_eval_outputs(cfg, run_id=None):
         setup_mlflow(cfg)
         run_id = run_id or find_evaluated_run(cfg["experiment"]["name"], cfg["mlflow"]["experiment"])
         print(f"Downloading evaluation outputs from MLflow run {run_id}")
+        d.mkdir(parents=True, exist_ok=True)
         for f in ("test_predictions.csv", "calibration.json", "metrics_test.csv"):
-            mlflow.artifacts.download_artifacts(run_id=run_id, artifact_path=f"eval/{f}", dst_path=str(d.parent))
+            # MLflow drops the "eval/" prefix for single files: download straight into d, use the returned path
+            got = Path(mlflow.artifacts.download_artifacts(run_id=run_id, artifact_path=f"eval/{f}", dst_path=str(d)))
+            if got != d / f:
+                got.replace(d / f)
     preds = pd.read_csv(d / "test_predictions.csv")
     calib = json.loads((d / "calibration.json").read_text())
     auroc = pd.read_csv(d / "metrics_test.csv", index_col=0)["auroc"].to_dict() \

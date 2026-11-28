@@ -186,12 +186,18 @@ def fetch_model_artifacts(cfg: dict[str, Any], run_id: str | None = None) -> dic
     setup_mlflow(cfg)
     run_id = run_id or find_evaluated_run(cfg["experiment"]["name"], cfg["mlflow"]["experiment"])
     print(f"Downloading model artifacts from MLflow run {run_id}")
-    dl = lambda art, dst: Path(mlflow.artifacts.download_artifacts(run_id=run_id, artifact_path=art,  # noqa: E731
-                                                                   dst_path=str(dst)))
-    ckpt = dl("checkpoint/best.pt", Path(cfg["train"]["checkpoint_dir"]).parent)
-    calib = dl("eval/calibration.json", Path(cfg["eval"]["out_dir"]).parent)
+    def dl(art: str, target: Path) -> Path:
+        """Download one artifact to exactly `target` (MLflow drops the folder prefix of single files)."""
+        target.parent.mkdir(parents=True, exist_ok=True)
+        got = Path(mlflow.artifacts.download_artifacts(run_id=run_id, artifact_path=art, dst_path=str(target.parent)))
+        if got != target:
+            got.replace(target)
+        return target
+
+    ckpt = dl("checkpoint/best.pt", ckpt)
+    calib = dl("eval/calibration.json", calib)
     try:
-        metrics = dl("eval/metrics_test.csv", Path(cfg["eval"]["out_dir"]).parent)
+        metrics = dl("eval/metrics_test.csv", metrics)
     except Exception:
         metrics = None
     run_id_file(cfg).parent.mkdir(parents=True, exist_ok=True)
