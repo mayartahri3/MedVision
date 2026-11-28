@@ -129,10 +129,24 @@ def test_parse_ncbi_html_cleans_and_drops_references():
     assert "CC BY-NC-ND 4.0" in r["license_text"] and r["last_update"] == "August 12, 2024"
 
 
+def test_parse_real_ncbi_layout_figures_and_header():
+    """Mirrors a real NCBI Bookshelf page: header, figure blocks with <h4>, promo links, disclosures."""
+    r = parse_ncbi_html((FIX / "ncbi_layout.html").read_text())
+    heads = [s["heading"] for s in r["sections"]]
+    assert heads == ["Introduction", "Evaluation"]                    # no header / Figure / References sections
+    intro = r["sections"][0]["paragraphs"]
+    assert any(p.startswith("Figure: Chest film caption") and "(more...)" not in p for p in intro)
+    assert intro[-1].startswith("Paragraph two after the figure")       # text after a figure stays in its section
+    text = " ".join(p for s in r["sections"] for p in s["paragraphs"])
+    for junk in ("NCBI Bookshelf", "Author One", "multiple choice", "Disclosure", "Reference text", "[1]"):
+        assert junk not in text
+    assert "CC BY-NC-ND 4.0" in r["license_text"]
+
+
 @pytest.fixture()
 def kb(tmp_path):
     (tmp_path / "raw").mkdir()
-    for f in FIX.glob("*.html"):
+    for f in FIX.glob("fx-*.html"):
         shutil.copy(f, tmp_path / "raw" / f.name)
     docs = ["fx-effusion", "fx-pneumothorax"]
     (tmp_path / "sources.yaml").write_text(yaml.safe_dump({"defaults": {"license": "CC BY-NC-ND 4.0"}, "sources": [

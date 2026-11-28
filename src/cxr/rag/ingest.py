@@ -19,6 +19,9 @@ import yaml
 
 SKIP_SECTIONS = {"references", "review questions", "disclosure", "author information and affiliations",
                  "comment on this article", "copyright", "authors", "affiliations"}
+PROMO = ("Last Update", "This book is", "Access free multiple choice", "- Access free multiple choice",
+         "Click here for a simplified", "- Click here for a simplified", "Comment on this article",
+         "- Comment on this article", "Disclosure:", "NCBI Bookshelf. A service")
 CITATION = re.compile(r"\s?\[(?:\d+(?:\s?[,\-–]\s?\d+)*)\]")
 SEE_IMAGE = re.compile(r"\s?\((?:see )?Images?\.[^)]*\)", re.I)
 USER_AGENT = "cxr-assistant/1.0 (academic research prototype; NCBI Bookshelf polite fetcher)"
@@ -33,6 +36,13 @@ def clean_text(s: str) -> str:
 
 def parse_ncbi_html(html: str) -> dict[str, Any]:
     """Sections of an NCBI Bookshelf article (also works for most article-like HTML)."""
+    parsed = _parse_html(html, use_main=True)
+    if sum(len(x["paragraphs"]) for x in parsed["sections"]) < 3:
+        parsed = _parse_html(html, use_main=False)       # unknown layout: scan the whole page
+    return parsed
+
+
+def _parse_html(html: str, use_main: bool) -> dict[str, Any]:
     from bs4 import BeautifulSoup
     soup = BeautifulSoup(html, "html.parser")
     for tag in soup(["script", "style", "nav", "header", "footer", "noscript", "form"]):
@@ -41,7 +51,9 @@ def parse_ncbi_html(html: str) -> dict[str, Any]:
     lic = re.search(r"(This (?:book|chapter|work) is (?:distributed|licensed) under.{0,300}?"
                     r"(?:\((?:CC|Creative)[^)]*\)|licen[cs]e\b))", re.sub(r"\s+", " ", full_text))
     upd = re.search(r"Last Update:\s*([A-Z][a-z]+ \d{1,2}, \d{4})", full_text)
-    root = soup.find(id="maincontent") or soup.find("article") or soup.find("div", class_="document") or soup.body or soup
+    # NCBI Bookshelf: the article body is div.body-content (header, authors and sidebar excluded)
+    root = (soup.select_one("div.body-content") or soup.find(id="maincontent") or soup.find("article")
+            or soup.find("div", class_="document") if use_main else None) or soup.body or soup
     title_tag = root.find("h1") or soup.find("title")
     title = clean_text(title_tag.get_text(" ")) if title_tag else ""
 
@@ -49,6 +61,13 @@ def parse_ncbi_html(html: str) -> dict[str, Any]:
     current = {"heading": "Overview", "paragraphs": []}
     skipping = False
     for el in root.find_all(["h2", "h3", "h4", "p", "li", "table"]):
+        in_figure = el.find_parent(class_=re.compile(r"\b(fig|iconblock)\b")) is not None
+        if in_figure:                        # figure: keep the caption as text of the current section
+            if el.name == "p" and "float-caption" in (el.get("class") or []) and not skipping:
+                cap = clean_text(el.get_text(" ")).replace("(more...)", "").strip()
+                if len(cap) > 25:
+                    current["paragraphs"].append(f"Figure: {cap}")
+            continue
         if el.name in ("h2", "h3", "h4"):
             head = clean_text(el.get_text(" "))
             if el.name == "h2":
@@ -71,7 +90,7 @@ def parse_ncbi_html(html: str) -> dict[str, Any]:
             txt = clean_text(el.get_text(" "))
             if el.name == "li":
                 txt = "- " + txt
-        if len(txt) > 25 and "Copyright" not in txt[:40] and not txt.startswith(("Last Update", "This book is")):
+        if len(txt) > 25 and "Copyright" not in txt[:40] and not txt.startswith(PROMO):
             current["paragraphs"].append(txt)
     if current["paragraphs"]:
         sections.append(current)
@@ -105,11 +124,23 @@ def read_local(path: Path) -> dict[str, Any]:
     return {"title": path.stem, "sections": sections, "license_text": None, "last_update": None}
 
 
-def fetch_url(url: str, timeout: int = 30) -> str:
+def fetch_url(url: str, timeout: int = 30) -> tuple[str, int]:
     import requests
     r = requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=timeout)
-    r.raise_for_status()
-    return r.text
+    return r.text, r.status_code
+
+
+def page_diagnostic(html: str) -> str:
+    """What the server actually returned, for the error message."""
+    from bs4 import BeautifulSoup
+    soup = BeautifulSoup(html[:200000], "html.parser")
+    title = (soup.title.get_text(" ").strip() if soup.title else "")[:80]
+    text = re.sub(r"\s+", " ", soup.get_text(" "))[:140]
+    return f"{len(html)} chars, title='{title}', text='{text}'"
+
+
+MANUAL_HINT = ("open the URL in your browser and save the page (Ctrl+S, 'Webpage, HTML only') or the "
+               "article PDF as data/knowledge/raw/<doc_id>.html / .pdf, then rerun")
 
 
 def to_markdown(meta: dict[str, Any], parsed: dict[str, Any]) -> str:
@@ -162,16 +193,23 @@ def ingest_all(cfg: dict[str, Any], root: Path, refresh: bool = False, delay_s: 
         if out.exists() and not refresh:
             status.append({"doc_id": meta["doc_id"], "status": "cached"}); continue
         try:
+            local = next((raw_dir / f"{meta['doc_id']}{e}" for e in (".html", ".htm", ".pdf", ".md", ".txt")
+                          if (raw_dir / f"{meta['doc_id']}{e}").exists()), None)
             if meta.get("file"):
                 parsed = read_local(raw_dir / meta["file"])
+            elif local is not None:                                 # saved manually from a browser
+                parsed = read_local(local)
             else:
-                local_html = raw_dir / f"{meta['doc_id']}.html"      # manual download fallback
-                parsed = parse_ncbi_html(local_html.read_text(encoding="utf-8", errors="ignore")) \
-                    if local_html.exists() else parse_ncbi_html(fetch_url(meta["url"]))
+                html, code = fetch_url(meta["url"])
                 time.sleep(delay_s)                                 # be polite to NCBI
+                if code != 200:
+                    raise RuntimeError(f"HTTP {code} ({page_diagnostic(html)}) -> {MANUAL_HINT}")
+                parsed = parse_ncbi_html(html)
+                if sum(len(x["paragraphs"]) for x in parsed["sections"]) < 3:
+                    raise RuntimeError(f"not the article page ({page_diagnostic(html)}) -> {MANUAL_HINT}")
             n_par = sum(len(s["paragraphs"]) for s in parsed["sections"])
             if n_par < 3:
-                raise ValueError(f"only {n_par} paragraphs extracted - page layout not recognised")
+                raise ValueError(f"only {n_par} paragraphs extracted -> {MANUAL_HINT}")
             out.write_text(to_markdown(meta, parsed), encoding="utf-8")
             status.append({"doc_id": meta["doc_id"], "status": "ok", "sections": len(parsed["sections"]),
                            "paragraphs": n_par})
