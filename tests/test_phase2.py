@@ -157,6 +157,7 @@ def test_low_support_flag_and_per_label_band(tmp_path):
     from cxr.evaluation import evaluate_logits
     cfg = load_config()
     cfg["eval"]["n_bootstrap"] = 0
+    cfg["eval"]["band"]["per_label"] = {"Pneumonia": {"sensitivity": 0.90, "specificity": 0.75}}
     labels = all_labels(cfg)
     n = 2000
     yv = (RNG.random((n, len(labels))) < 0.2).astype(float)

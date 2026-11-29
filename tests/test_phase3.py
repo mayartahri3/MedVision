@@ -223,3 +223,12 @@ def test_baseline_rate_in_case_and_allowed_numbers():
                       "baseline of 0.02).", "impression": ["Flagged by the AI model: pulmonary edema."],
           "recommendations": []}
     assert validate(ok, c) == []
+
+
+def test_limited_uncertain_findings_grouped_and_safe():
+    f = [{"label": l, "probability": p, "status": "uncertain"} for l, p in
+         [("Lung_Opacity", 0.35), ("Infiltration", 0.22), ("Pneumonia", 0.03)]]
+    c = build_case(f, CFG, label_auroc={"Lung_Opacity": 0.73, "Infiltration": 0.71, "Pneumonia": 0.74})
+    r = template_report(c)
+    assert r["findings"].count("Nonspecific findings cannot be excluded") == 1
+    assert validate(r, c) == []

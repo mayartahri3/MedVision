@@ -90,12 +90,17 @@ def render_markdown(case: dict[str, Any], report: dict[str, Any], source: str) -
              "", "## Findings", "", report["findings"], "", "## Impression", ""]
     lines += [f"{i}. {x}" for i, x in enumerate(report["impression"], 1)] or ["-"]
     if case["uncertain"]:                                    # always present, never LLM-written
+        limited = [f for f in case["uncertain"] if f.get("reliability") == "limited"]
+        specific = [f for f in case["uncertain"] if f not in limited]
         lines += ["", "## ⚠️ Uncertain findings (require radiologist attention)", ""]
         lines += [f"- **{f['term']}**: probability {f['probability']:.2f}"
                   + (f" (dataset baseline {f['baseline_rate']:.2f})" if f.get("baseline_rate") else "")
                   + ", inside the model's uncertainty band"
                   + (f"; attention over the {f['attention_region']}" if f.get("attention_region") else "")
-                  for f in case["uncertain"]]
+                  for f in specific]
+        if limited:
+            lines.append("- **Low-specificity signals** (model reliability limited, cannot be excluded): "
+                         + ", ".join(f"{f['term']} {f['probability']:.2f}" for f in limited))
     if report.get("recommendations"):
         lines += ["", "## Recommendations", ""] + [f"- {r}" for r in report["recommendations"]]
     lines += ["", "## Model limitations", ""] + [f"- {x}" for x in case["limitations"]]

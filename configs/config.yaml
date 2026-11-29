@@ -121,13 +121,11 @@ eval:
   band:
     sensitivity: 0.90
     specificity: 0.90
-    # Weak labels (test AUROC ~0.71-0.74): keep the 90% rule-out sensitivity (safety) and
-    # accept more false "positive" calls (reviewed by the radiologist anyway) to shrink
-    # the uncertain zone. Chosen from band_sweep_val.csv of the 320 px models.
-    per_label:
-      Pneumonia:    {sensitivity: 0.90, specificity: 0.75}
-      Lung_Opacity: {sensitivity: 0.90, specificity: 0.75}
-      Infiltration: {sensitivity: 0.90, specificity: 0.75}
+    # Tried 2026-11-28: specificity 0.75 for Pneumonia / Lung_Opacity / Infiltration.
+    # Result (efficientnet_v2_s_320_short, test): Pneumonia called "positive" on 46% of images
+    # with PPV 3.8% (vs 24% / 5.1% at 0.90) -> alarm fatigue. Reverted; the uncertainty of weak
+    # labels is grouped into one caveat in the report instead (report.group_limited_uncertain).
+    per_label: {}
   min_val_positives: 100   # fewer validation positives -> thresholds flagged "low_support" (e.g. Hernia)
   sweep_targets: [0.80, 0.85, 0.90, 0.95]   # band-width table to justify the choice
   out_dir: /kaggle/working/eval
@@ -153,7 +151,8 @@ llm:
     ollama: {base_url: "http://localhost:11434/v1", api_key_env: null}
 
 report:
-  prompt_version: v2      # v2: 'flagged' wording + baseline-rate context (v1 under-stated rare positives)
+  prompt_version: v3      # v3 = v2 + weak-label uncertain findings grouped in one hedged sentence
+  group_limited_uncertain: true   # one caveat line for uncertain findings with limited reliability
   max_retries: 1           # one corrective retry when guardrails fail, then template fallback
   weak_label_auroc: 0.75   # labels below this test AUROC get an explicit reliability caveat
   allowed_recommendations:

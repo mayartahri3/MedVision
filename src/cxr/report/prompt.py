@@ -35,7 +35,13 @@ SYSTEM_V2 = SYSTEM_V1.replace(
     '7. Numbers: only "probability" and "baseline_rate" values from CASE_JSON (two decimals) and whole-number '
     '"times baseline" may appear.')
 
-PROMPTS = {"v1": SYSTEM_V1, "v2": SYSTEM_V2}
+SYSTEM_V3 = SYSTEM_V2.replace(
+    '5. "negative_focus":',
+    '4b. "uncertain" items whose reliability is "limited" are low-specificity signals: mention them TOGETHER in '
+    'one hedged sentence (e.g. "Nonspecific findings such as possible lung opacity or pulmonary infiltrate cannot be '
+    'excluded; the model\'s reliability for these is limited."), not as separate findings.\n5. "negative_focus":')
+
+PROMPTS = {"v1": SYSTEM_V1, "v2": SYSTEM_V2, "v3": SYSTEM_V3}
 
 
 def build_messages(case: dict[str, Any], version: str = "v1") -> list[dict[str, str]]:

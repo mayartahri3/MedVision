@@ -19,10 +19,19 @@ def template_report(case: dict[str, Any]) -> dict[str, Any]:
         sentences.append(f"The model flags {f['term']} for review{_loc(f)} "
                          f"(probability {f['probability']:.2f}{_base(f)}).")
         impression.append(f"Flagged by the AI model: {f['term']}.")
+    limited = [f for f in case["uncertain"] if f.get("reliability") == "limited" and not f.get("attention_region")]
     for f in case["uncertain"]:
+        if f in limited and len(limited) > 1:
+            continue
         sentences.append(f"Possible {f['term']}{_loc(f)}; this cannot be excluded "
                          f"(model probability {f['probability']:.2f}, indeterminate).")
         impression.append(f"Possible {f['term']}, indeterminate.")
+    if len(limited) > 1:
+        names = ", ".join(f"possible {f['term']} ({f['probability']:.2f})" for f in limited)
+        sentences.append(f"Nonspecific findings cannot be excluded: {names}; the model's reliability for these "
+                         "findings is limited.")
+        impression.append("Possible nonspecific findings of limited reliability: "
+                          + ", ".join(f["term"] for f in limited) + ".")
     if case["negative_focus"]:
         names = ", ".join(f["term"] for f in case["negative_focus"])
         sentences.append(f"No {names} suggested by the model.")

@@ -23,12 +23,10 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from cxr.config import load_config  # noqa: E402
-from cxr.data.dataset import make_loaders  # noqa: E402
-from cxr.evaluation import evaluate_logits, tta_logits  # noqa: E402
-from cxr.metrics import mean_auroc, sigmoid  # noqa: E402
-from cxr.models.factory import load_checkpoint  # noqa: E402
+from cxr.evaluation import evaluate_logits  # noqa: E402
 from cxr.tracking import start_run  # noqa: E402
-from train import predict  # noqa: E402
+# image / model modules (MONAI, torchvision) are imported inside main(): the CPU
+# re-evaluation from saved logits (--from-logits) must not need them.
 
 
 def main() -> None:
@@ -58,6 +56,12 @@ def main() -> None:
     out = Path(cfg["eval"]["out_dir"])
     if args.from_logits:
         return reevaluate(cfg, args, out)
+
+    from cxr.data.dataset import make_loaders
+    from cxr.evaluation import tta_logits
+    from cxr.metrics import mean_auroc, sigmoid
+    from cxr.models.factory import load_checkpoint
+    from train import predict
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     ckpt_path = args.checkpoint or Path(cfg["train"]["checkpoint_dir"]) / "best.pt"
