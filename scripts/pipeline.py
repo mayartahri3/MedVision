@@ -35,7 +35,8 @@ PY = sys.executable
 
 
 def _env(suffix: str | None) -> dict[str, str]:
-    env = dict(os.environ, CXR_WORK_DIR=str(ART / "work"), PYTHONUTF8="1")
+    env = dict(os.environ, CXR_WORK_DIR=str(ART / "work"), PYTHONUTF8="1",
+               OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1")   # one maths thread per process (parallel workers)
     if suffix:
         env["CXR_RUN_SUFFIX"] = suffix
     return env
@@ -71,7 +72,8 @@ def stage_prepare(_: dict) -> None:
 
 
 def stage_cache(_: dict) -> None:
-    _run([PY, "scripts/resize_cache.py", "--workers", str(os.cpu_count() or 4), "--stamp", str(ART / "cache.json")],
+    workers = min(os.cpu_count() or 4, 4)     # more processes run out of memory on a laptop
+    _run([PY, "scripts/resize_cache.py", "--workers", str(workers), "--stamp", str(ART / "cache.json")],
          _env(None))
 
 

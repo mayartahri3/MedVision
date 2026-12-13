@@ -1,0 +1,55 @@
+schema: '2.0'
+stages:
+  prepare:
+    cmd: python scripts/pipeline.py prepare
+    deps:
+    - path: configs/config.yaml
+      hash: md5
+      md5: dad146c78efa5ea174a57a4324e9e6ff
+      size: 8641
+    - path: data/incoming/accepted.csv
+      hash: md5
+      md5: d9a840b5792135c00861dcead83683aa
+      size: 102
+    - path: scripts/prepare_data.py
+      hash: md5
+      md5: 8e9421b2ee74d0db431e37f156330786
+      size: 5632
+    - path: src/cxr/data/labels.py
+      hash: md5
+      md5: 1221361a6ef2139c1f855fc397a1360d
+      size: 1301
+    - path: src/cxr/data/split.py
+      hash: md5
+      md5: fe7c552e094aa3ac60273047693cda92
+      size: 1714
+    params:
+      params.yaml:
+        ingest.reserve_fraction: 0.05
+        overrides.split:
+          val_fraction: 0.1
+    outs:
+    - path: data/processed/pos_weight.csv
+      hash: md5
+      md5: 43e5addf8a265633e991cfc7cc98984b
+      size: 292
+    - path: data/processed/splits.csv
+      hash: md5
+      md5: 77a4f33e0a42fce0f7f7bc18af198e53
+      size: 880500
+  cache:
+    cmd: python scripts/pipeline.py cache
+    deps:
+    - path: data/processed/splits.csv
+      hash: md5
+      md5: 77a4f33e0a42fce0f7f7bc18af198e53
+      size: 880500
+    - path: scripts/resize_cache.py
+      hash: md5
+      md5: 7c6b50e246779bc6833b09154f906cd2
+      size: 2516
+    outs:
+    - path: artifacts/cache.json
+      hash: md5
+      md5: 10dcd2e2aefef1edec14da9adbfa0833
+      size: 102

@@ -7,7 +7,7 @@ pipeline:
   experiment: efficientnet_v2_s_320   # recipe from configs/experiments.yaml
   epochs: null              # null = the recipe's own; small number for a quick retrain
   subset: null              # images per split; e.g. 4000 for a quick continuous-training run
-  workers: null             # data-loader workers; null = the recipe's own (lower it on a machine with little RAM)
+  workers: 2             # data-loader workers; null = the recipe's own (lower it on a machine with little RAM)
   init_from: null           # null = ImageNet weights; "champion" = fine-tune the served fast model
   pretrained: true          # ImageNet initialisation when not fine-tuning
   n_bootstrap: 200          # test-set bootstrap samples for confidence intervals
@@ -15,11 +15,11 @@ pipeline:
   promote:
     metric: val_mean_auroc_14_calibrated   # chosen on validation, never on test
     min_gain: 0.002          # must beat the champion by this margin to be promoted
-    auto: true               # promote automatically when the gate passes (false: manual, scripts/promote.py)
+    auto: false               # promote automatically when the gate passes (false: manual, scripts/promote.py)
 
 ingest:
   incoming_dir: data/incoming       # new labelled batches (NIH CSV format + images)
-  reserve_fraction: 0.0             # >0: hold out this share of training patients as a
+  reserve_fraction: 0.05            # >0: hold out this share of training patients as a
                                     # "future data" pool to simulate arriving data (demo)
 
 overrides:
@@ -29,3 +29,5 @@ overrides:
     band:
       sensitivity: 0.90
       specificity: 0.90
+  loader:
+    batch_size: 12
