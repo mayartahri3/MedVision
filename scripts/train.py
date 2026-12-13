@@ -97,6 +97,9 @@ def main() -> None:
     ap.add_argument("--batch-size", type=int, default=None)
     ap.add_argument("--workers", type=int, default=None)
     ap.add_argument("--smoke", action="store_true", help="tag the run as a smoke test")
+    ap.add_argument("--init-checkpoint", default=None,
+                    help="start from these weights (fine-tuning, continuous training) instead of ImageNet")
+    ap.add_argument("--tag", action="append", default=[], metavar="KEY=VALUE", help="extra MLflow tag (repeatable)")
     args = ap.parse_args()
 
     if args.list:
@@ -132,6 +135,13 @@ def main() -> None:
 
     model = build_model(cfg["model"]["name"], len(labels), cfg["model"]["pretrained"],
                         cfg["model"]["dropout"]).to(device)
+    if args.init_checkpoint:
+        ck = torch.load(args.init_checkpoint, map_location=device, weights_only=False)
+        if ck.get("model_name") != cfg["model"]["name"] or list(ck.get("labels", labels)) != list(labels):
+            raise SystemExit(f"--init-checkpoint is a {ck.get('model_name')} with other labels; "
+                             f"this recipe trains {cfg['model']['name']}")
+        model.load_state_dict(ck["state_dict"])
+        print(f"Fine-tuning from {args.init_checkpoint} (epoch {ck.get('epoch')})")
     ema = EMA(model, tcfg["ema_decay"]) if tcfg["ema_decay"] > 0 else None
 
     pw_file = Path(cfg["paths"]["processed_dir"]) / "pos_weight.csv"
@@ -154,6 +164,11 @@ def main() -> None:
     print(f"MLflow run: {run.info.run_id} ({mlflow.get_tracking_uri()})")
     if args.smoke:
         mlflow.set_tag("smoke_test", "true")
+    extra = dict(t.split("=", 1) for t in args.tag if "=" in t)
+    if args.init_checkpoint:
+        extra.setdefault("init_from", Path(args.init_checkpoint).as_posix())
+    if extra:
+        mlflow.set_tags(extra)
     log_config(cfg)
     mlflow.log_params({"n_params_m": round(count_parameters(model) / 1e6, 2),
                        "n_train": len(loaders["train"].dataset), "n_val": len(loaders["val"].dataset),

@@ -25,6 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from cxr.config import load_config  # noqa: E402
 from cxr.evaluation import evaluate_logits  # noqa: E402
 from cxr.tracking import start_run  # noqa: E402
+
 # image / model modules (MONAI, torchvision) are imported inside main(): the CPU
 # re-evaluation from saved logits (--from-logits) must not need them.
 
@@ -57,11 +58,12 @@ def main() -> None:
     if args.from_logits:
         return reevaluate(cfg, args, out)
 
+    from train import predict
+
     from cxr.data.dataset import make_loaders
     from cxr.evaluation import tta_logits
     from cxr.metrics import mean_auroc, sigmoid
     from cxr.models.factory import load_checkpoint
-    from train import predict
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     ckpt_path = args.checkpoint or Path(cfg["train"]["checkpoint_dir"]) / "best.pt"
@@ -106,6 +108,7 @@ def main() -> None:
 def reevaluate(cfg, args, out: Path) -> None:
     """Re-run calibration + decision policy + test report on saved logits (CPU, minutes)."""
     import pandas as pd
+
     from cxr.tracking import find_evaluated_run, load_eval_logits, setup_mlflow
     local = out if (out / "logits.npz").exists() else None
     run_id = args.run_id

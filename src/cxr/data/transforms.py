@@ -10,8 +10,14 @@ from typing import Any
 
 import numpy as np
 from monai.transforms import (
-    Compose, EnsureChannelFirst, RandAdjustContrast, RandAffine,
-    RandGaussianNoise, RandScaleIntensity, Resize, ToTensor,
+    Compose,
+    EnsureChannelFirst,
+    RandAdjustContrast,
+    RandAffine,
+    RandGaussianNoise,
+    RandScaleIntensity,
+    Resize,
+    ToTensor,
 )
 
 IMAGENET_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)[:, None, None]

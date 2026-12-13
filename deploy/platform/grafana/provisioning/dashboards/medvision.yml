@@ -1,0 +1,6 @@
+apiVersion: 1
+providers:
+  - name: medvision
+    folder: MedVision
+    type: file
+    options: {path: /var/lib/grafana/dashboards}

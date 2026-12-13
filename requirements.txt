@@ -30,4 +30,5 @@ faiss-cpu               # optional: FAISS index (exact NumPy search otherwise)
 fastapi>=0.110
 uvicorn[standard]>=0.29
 python-multipart>=0.0.9
-httpx                   # FastAPI TestClient (tests)
+httpx                   # FastAPI TestClient (tests), Prefect REST calls
+prometheus-client>=0.20

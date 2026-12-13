@@ -1,0 +1,77 @@
+# Reproducible training pipeline:  dvc repro   (parameters in params.yaml)
+# Raw NIH images stay on Kaggle (45 GB, read-only input); everything derived from them is versioned here.
+stages:
+  prepare:
+    cmd: python scripts/pipeline.py prepare
+    deps:
+      - scripts/prepare_data.py
+      - src/cxr/data/labels.py
+      - src/cxr/data/split.py
+      - configs/config.yaml
+      - data/incoming/accepted.csv
+    params:
+      - overrides.split
+      - ingest.reserve_fraction
+    outs:
+      - data/processed/splits.csv
+      - data/processed/pos_weight.csv
+
+  cache:
+    cmd: python scripts/pipeline.py cache
+    deps:
+      - scripts/resize_cache.py
+      - data/processed/splits.csv
+    outs:
+      - artifacts/cache.json:
+          cache: false
+
+  train:
+    cmd: python scripts/pipeline.py train
+    deps:
+      - scripts/train.py
+      - src/cxr/models
+      - src/cxr/data
+      - configs/experiments.yaml
+      - data/processed/splits.csv
+      - data/processed/pos_weight.csv
+      - artifacts/cache.json
+    params:
+      - pipeline.experiment
+      - pipeline.epochs
+      - pipeline.workers
+      - pipeline.subset
+      - pipeline.init_from
+      - pipeline.pretrained
+    outs:
+      - artifacts/train
+
+  evaluate:
+    cmd: python scripts/pipeline.py evaluate
+    deps:
+      - scripts/evaluate.py
+      - src/cxr/evaluation.py
+      - src/cxr/metrics.py
+      - artifacts/train
+    params:
+      - pipeline.n_bootstrap
+      - overrides.eval
+    outs:
+      - artifacts/eval/calibration.json
+      - artifacts/eval/metrics_test.csv
+      - artifacts/eval/eval_report.md
+    metrics:
+      - artifacts/eval/summary.json:
+          cache: false
+
+  register:
+    cmd: python scripts/pipeline.py register
+    deps:
+      - scripts/register_models.py
+      - src/cxr/registry.py
+      - artifacts/eval/summary.json
+    params:
+      - pipeline.register_alias
+      - pipeline.promote
+    outs:
+      - artifacts/registry.json:
+          cache: false

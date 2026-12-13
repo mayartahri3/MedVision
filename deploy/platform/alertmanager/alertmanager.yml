@@ -1,0 +1,13 @@
+# Every alert goes to the production API's webhook (logged, counted, shown in /api/alerts).
+# Alerts labelled action=retrain (prediction drift) make the API start the Prefect retraining flow.
+route:
+  receiver: medvision-api
+  group_by: [alertname, env]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 6h
+receivers:
+  - name: medvision-api
+    webhook_configs:
+      - url: http://host.docker.internal:8000/api/alerts
+        send_resolved: true

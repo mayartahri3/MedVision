@@ -16,6 +16,7 @@ import time
 from pathlib import Path
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
@@ -115,6 +116,7 @@ def main() -> None:
     print(json.dumps({k: round(v, 3) for k, v in metrics.items()}, indent=1))
     if not args.no_mlflow:
         import mlflow
+
         from cxr.tracking import base_tags, setup_mlflow
         setup_mlflow(cfg)
         with mlflow.start_run(run_name="rag-eval"):

@@ -164,6 +164,7 @@ def find_evaluated_run(experiment_name: str, mlflow_experiment: str) -> str:
 def load_eval_logits(run_id: str | None, local_dir: str | Path | None) -> tuple[dict, dict]:
     """eval/logits.npz + eval/calibration.json from a local folder or an MLflow run."""
     import json
+
     import numpy as np
     if local_dir:
         d = Path(local_dir)

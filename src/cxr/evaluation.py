@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
@@ -19,8 +20,17 @@ import torch  # noqa: E402
 import torch.nn.functional as F  # noqa: E402
 from sklearn.metrics import roc_curve  # noqa: E402
 
-from cxr.metrics import (apply_platt, band_thresholds, ece, fit_platt, safe_auc,  # noqa: E402
-                         sigmoid, status_counts, summary_table, threshold_metrics)
+from cxr.metrics import (  # noqa: E402
+    apply_platt,
+    band_thresholds,
+    ece,
+    fit_platt,
+    safe_auc,
+    sigmoid,
+    status_counts,
+    summary_table,
+    threshold_metrics,
+)
 
 
 # ----------------------------------------------------------------------------- TTA
@@ -146,8 +156,9 @@ def evaluate_logits(lv: np.ndarray, yv: np.ndarray, lt: np.ndarray, yt: np.ndarr
 
     _figures(out, labels, focus, yt, pt, pt_raw, table, sweep)
     _report(out, table, by_view, sweep, summary, focus, meta, ecfg)
-    from cxr.run_report import log_enrichment
     import mlflow
+
+    from cxr.run_report import log_enrichment
     enrich_now = log_to_mlflow and mlflow.active_run() is not None
     log_enrichment(out, labels, yt, pt, calib, table, summary, meta, focus,
                    members=meta.get("members"), log=enrich_now, log_files=False)

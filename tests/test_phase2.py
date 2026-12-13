@@ -6,11 +6,11 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from cxr.explain.gradcam import GradCAM, forward_with_features, overlay  # noqa: E402
-from cxr.metrics import (apply_platt, bootstrap_auroc_ci, ece, fit_platt,  # noqa: E402
-                         operating_points, safe_auc)
-from cxr.models.factory import build_model, load_checkpoint, save_checkpoint  # noqa: E402
 from gradcam_eval import in_box, to_model_coords  # noqa: E402
+
+from cxr.explain.gradcam import GradCAM, forward_with_features, overlay  # noqa: E402
+from cxr.metrics import apply_platt, bootstrap_auroc_ci, ece, fit_platt, operating_points, safe_auc  # noqa: E402
+from cxr.models.factory import build_model, load_checkpoint, save_checkpoint  # noqa: E402
 
 RNG = np.random.default_rng(0)
 
@@ -105,12 +105,13 @@ def test_every_experiment_config_builds():
     for name in list_experiments():
         cfg = load_config(experiment=name)
         assert cfg["experiment"]["name"] == name
-        assert f"/{name}/" in cfg["train"]["checkpoint_dir"]
+        assert name in Path(cfg["train"]["checkpoint_dir"]).parts
         build_model(cfg["model"]["name"], 15, pretrained=False)
 
 
 def test_evaluate_logits_end_to_end(tmp_path):
     import pandas as pd
+
     from cxr.config import all_labels, load_config
     from cxr.evaluation import evaluate_logits
     cfg = load_config()
@@ -152,7 +153,9 @@ def test_thorax_metrics():
 
 def test_low_support_flag_and_per_label_band(tmp_path):
     import json
+
     import pandas as pd
+
     from cxr.config import all_labels, load_config
     from cxr.evaluation import evaluate_logits
     cfg = load_config()

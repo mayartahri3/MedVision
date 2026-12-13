@@ -33,6 +33,17 @@ class ChestXrayDataset(Dataset):
                 "image_id": self.df.at[i, "Image Index"]}
 
 
+def subset_keeping_new(part: pd.DataFrame, n: int, seed: int) -> pd.DataFrame:
+    """Random subset of n rows that always keeps the newly ingested images (source == "incoming"):
+    a quick continuous-training run must see the data that triggered it."""
+    if "source" not in part.columns:
+        return part.sample(min(n, len(part)), random_state=seed)
+    new = part[part["source"] == "incoming"]
+    rest = part[part["source"] != "incoming"]
+    fill = rest.sample(max(0, min(n - len(new), len(rest))), random_state=seed)
+    return pd.concat([new, fill])
+
+
 def make_loaders(cfg: dict[str, Any], splits_csv: str | Path | None = None,
                  subset: int | None = None) -> dict[str, DataLoader]:
     splits_csv = splits_csv or Path(cfg["paths"]["processed_dir"]) / "splits.csv"
@@ -43,7 +54,7 @@ def make_loaders(cfg: dict[str, Any], splits_csv: str | Path | None = None,
     for split in ("train", "val", "test"):
         part = df[df["split"] == split]
         if subset:
-            part = part.sample(min(subset, len(part)), random_state=cfg["project"]["seed"])
+            part = subset_keeping_new(part, subset, cfg["project"]["seed"])
         ds = ChestXrayDataset(part, labels, build_transforms(cfg, train=split == "train"))
         loaders[split] = DataLoader(
             ds, batch_size=lcfg["batch_size"], shuffle=split == "train",

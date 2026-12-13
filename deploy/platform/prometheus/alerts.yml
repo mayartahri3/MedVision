@@ -1,0 +1,46 @@
+groups:
+  - name: medvision
+    rules:
+      - alert: CXRApiDown
+        expr: up{job="medvision"} == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations: {summary: "MedVision {{ $labels.env }} is not responding"}
+
+      - alert: CXRPredictionDrift
+        # flag rates far from the test-set rates on enough recent images: the incoming images differ
+        expr: cxr_drift_mean_flag_ratio{env="prod"} > 2 and cxr_drift_cases{env="prod"} >= 30
+        for: 10m
+        labels: {severity: warning, action: retrain}
+        annotations:
+          summary: "Prediction drift: findings flagged {{ $value | printf \"%.1f\" }}x more often than on the test set"
+
+      - alert: CXRHighLatency
+        expr: histogram_quantile(0.95, sum by (le, env) (rate(cxr_prediction_latency_seconds_bucket[10m]))) > 10
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: "95th percentile read time above 10 s on {{ $labels.env }}"}
+
+      - alert: CXRHighErrorRate
+        expr: |
+          sum by (env) (rate(cxr_http_requests_total{status=~"5.."}[5m]))
+            / clamp_min(sum by (env) (rate(cxr_http_requests_total[5m])), 1e-9) > 0.05
+        for: 5m
+        labels: {severity: critical}
+        annotations: {summary: "More than 5% of requests fail on {{ $labels.env }}"}
+
+      - alert: CXRReportFallbacks
+        expr: |
+          sum by (env) (increase(cxr_reports_total{source=~"template_fallback|failed"}[1h]))
+            / clamp_min(sum by (env) (increase(cxr_reports_total[1h])), 1) > 0.2
+        for: 15m
+        labels: {severity: warning}
+        annotations: {summary: "More than 20% of draft reports fall back to the template (LLM unavailable?)"}
+
+      - alert: CXRUnusualInputs
+        expr: |
+          sum by (env) (increase(cxr_input_warnings_total[1h]))
+            / clamp_min(sum by (env) (increase(cxr_predictions_total[1h])), 1) > 0.5
+        for: 15m
+        labels: {severity: info}
+        annotations: {summary: "Most recent images do not look like the training X-rays"}

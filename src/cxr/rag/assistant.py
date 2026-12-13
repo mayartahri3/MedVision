@@ -115,7 +115,7 @@ class KnowledgeAssistant:
 
         attempts, violations, text, tok, raws = 0, [], "", [0, 0], []
         base["raw_responses"] = raws
-        for attempt in range(2):
+        for _attempt in range(2):
             attempts += 1
             resp = self.llm.chat(messages)
             tok[0] += resp.prompt_tokens; tok[1] += resp.completion_tokens

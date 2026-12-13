@@ -28,6 +28,7 @@ from pathlib import Path
 import cv2
 import matplotlib
 import mlflow
+
 matplotlib.use("Agg")
 import matplotlib.patches as patches  # noqa: E402
 import matplotlib.pyplot as plt  # noqa: E402

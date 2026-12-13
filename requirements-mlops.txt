@@ -1,0 +1,7 @@
+# Orchestration, drift reports and code quality (not needed inside the API image)
+-r requirements.txt
+prefect>=3.0,<4
+evidently>=0.7.20
+dvc>=3.0
+ruff>=0.6
+kaggle>=1.6            # continuous training on Kaggle GPUs (Prefect flow)

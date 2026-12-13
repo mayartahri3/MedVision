@@ -80,6 +80,7 @@ def client(tmp_path_factory):
     import os
     os.environ["CXR_CONFIG"] = str(tmp / "config.yaml")
     from fastapi.testclient import TestClient
+
     from api.main import app
     with TestClient(app) as c:
         c.image = tmp / "cxr.png"
@@ -242,6 +243,7 @@ def test_registry_roundtrip(tmp_path, monkeypatch):
 
 def test_run_enrichment_figures_and_description(tmp_path):
     import pandas as pd
+
     from cxr.run_report import log_enrichment
     rng = np.random.default_rng(0)
     labels = ["Effusion", "Mass", "Pneumonia"]
@@ -284,3 +286,64 @@ def test_input_check_flags_unusual_images():
     text = " ".join(notes)
     for word in ("JPG", "low resolution", "proportions", "colour", "6 findings"):
         assert word in text
+
+
+# ----------------------------------------------------------------------------- MLOps: latency, metrics, alerts
+def test_api_latency_budget(client):
+    """Integration: upload -> prediction + attention maps stays within the latency budget (CPU, tiny model)."""
+    _upload(client, "fast")                                   # warm-up
+    times = []
+    for _ in range(5):
+        t0 = time.perf_counter()
+        _upload(client, "fast")
+        times.append(time.perf_counter() - t0)
+    times.sort()
+    assert times[len(times) // 2] < 3.0, f"median {times[len(times) // 2]:.2f}s"
+    assert max(times) < 6.0
+    t0 = time.perf_counter()
+    assert client.get("/health").status_code == 200
+    assert time.perf_counter() - t0 < 0.5
+
+
+def test_prometheus_metrics_and_prediction_log(client):
+    c = _upload(client, "fast")
+    body = client.get("/metrics").text
+    for name in ("cxr_predictions_total", "cxr_prediction_latency_seconds_bucket", "cxr_http_requests_total",
+                 "cxr_findings_total", "cxr_model_info"):
+        assert name in body, name
+    assert 'cxr_predictions_total{mode="fast"}' in body
+    from api.main import svc
+    lines = (svc().data_dir / "logs" / "predictions.jsonl").read_text().splitlines()
+    last = json.loads(lines[-1])
+    assert last["case_id"] == c["id"] and last["mode"] == "fast" and len(last["probs"]) == len(LABELS)
+
+
+def test_alert_webhook_triggers_retraining(client, monkeypatch):
+    import httpx
+
+    from api.main import svc
+    calls = []
+
+    class R:
+        def __init__(self, data): self.data = data
+        def raise_for_status(self): return self
+        def json(self): return self.data
+
+    monkeypatch.setattr(httpx, "get", lambda url, **k: calls.append(("get", url)) or R({"id": "dep-1"}))
+    monkeypatch.setattr(httpx, "post", lambda url, **k: calls.append(("post", url, k["json"])) or R({"id": "run-1"}))
+    monkeypatch.setenv("PREFECT_API_URL", "http://prefect:4200/api")
+    stamp = svc().data_dir / "last_retraining_trigger.json"
+    stamp.unlink(missing_ok=True)
+    payload = {"status": "firing", "alerts": [
+        {"status": "firing", "labels": {"alertname": "CXRPredictionDrift", "severity": "warning", "action": "retrain"},
+         "annotations": {"summary": "drift"}},
+        {"status": "firing", "labels": {"alertname": "CXRHighLatency"}, "annotations": {}}]}
+    r = client.post("/api/alerts", json=payload).json()
+    assert r["received"] == 2 and r["retraining"] == {"started": True, "flow_run": "run-1"}
+    assert calls[0] == ("get", "http://prefect:4200/api/deployments/name/continuous-training/ct-local")
+    assert calls[1][2] == {"parameters": {"trigger": "alert CXRPredictionDrift"}}
+    again = client.post("/api/alerts", json=payload).json()               # second alert within the cooldown
+    assert again["retraining"] == {"started": False, "why": "cooldown"}
+    assert client.get("/api/alerts").json()[0]["alertname"] in {"CXRPredictionDrift", "CXRHighLatency"}
+    assert 'cxr_alerts_received_total{alertname="CXRPredictionDrift",status="firing"}' in client.get("/metrics").text
+    stamp.unlink(missing_ok=True)

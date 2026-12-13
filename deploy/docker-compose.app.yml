@@ -1,0 +1,33 @@
+# One environment of the app (staging or production). Used by deploy/deploy.ps1 and the CD workflow:
+#   docker compose -f deploy/docker-compose.app.yml --env-file deploy/env/prod.env up -d
+name: medvision-${CXR_ENV}
+services:
+  api:
+    image: ${IMAGE:-ghcr.io/mayartahri3/medvision}:${TAG:-latest}
+    container_name: medvision-${CXR_ENV}
+    ports:
+      - "${PORT}:8000"
+    environment:
+      CXR_ENV: ${CXR_ENV}
+      MODEL_ALIAS: ${MODEL_ALIAS}
+      MODEL_FALLBACK_ALIAS: champion
+      MLFLOW_TRACKING_URI: ${MLFLOW_TRACKING_URI:-}
+      MLFLOW_TRACKING_USERNAME: ${MLFLOW_TRACKING_USERNAME:-}
+      MLFLOW_TRACKING_PASSWORD: ${MLFLOW_TRACKING_PASSWORD:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      PREFECT_API_URL: ${PREFECT_API_URL:-http://host.docker.internal:4200/api}
+      CXR_CT_DEPLOYMENT: continuous-training/ct-local
+    volumes:
+      - ../data/knowledge/index:/app/data/knowledge/index:ro
+      - serving:/app/data/serving
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 120s
+    restart: unless-stopped
+volumes:
+  serving:

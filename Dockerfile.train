@@ -1,0 +1,15 @@
+# Training environment (GPU): the same code and pinned dependencies as CI, plus CUDA PyTorch.
+# The repository is mounted, so DVC sees the git history and writes its outputs back:
+#   docker build -f Dockerfile.train -t medvision-train .
+#   docker run --gpus all --env-file deploy/.secrets.env -v "${PWD}:/workspace" \
+#          -e CXR_DATA_ROOT=/data -v D:/nih:/data:ro medvision-train dvc repro
+FROM pytorch/pytorch:2.5.1-cuda12.4-cudnn9-runtime
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PYTHONUTF8=1
+RUN apt-get update && apt-get install -y --no-install-recommends git libgl1 libglib2.0-0 && rm -rf /var/lib/apt/lists/*
+WORKDIR /workspace
+COPY requirements.txt requirements-mlops.txt ./
+RUN grep -vE "^(torch|torchvision)" requirements.txt > /tmp/req.txt \
+ && sed -i 's#^-r requirements.txt#-r /tmp/req.txt#' requirements-mlops.txt \
+ && pip install -r requirements-mlops.txt
+RUN git config --global --add safe.directory /workspace
+CMD ["dvc", "repro"]

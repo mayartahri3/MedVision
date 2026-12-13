@@ -24,6 +24,7 @@ from collections import Counter
 from pathlib import Path
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
@@ -44,6 +45,7 @@ def load_eval_outputs(cfg, run_id=None):
     d = Path(cfg["eval"]["out_dir"])
     if not (d / "test_predictions.csv").exists():
         import mlflow
+
         from cxr.tracking import find_evaluated_run, setup_mlflow
         setup_mlflow(cfg)
         run_id = run_id or find_evaluated_run(cfg["experiment"]["name"], cfg["mlflow"]["experiment"])
@@ -137,6 +139,7 @@ def main() -> None:
 
     if not args.no_mlflow:
         import mlflow
+
         from cxr.tracking import base_tags, setup_mlflow
         setup_mlflow(cfg)
         with mlflow.start_run(run_name=f"report-eval-{args.experiment}"):

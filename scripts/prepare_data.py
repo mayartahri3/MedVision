@@ -15,7 +15,7 @@ from pathlib import Path
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from cxr.config import load_config  # noqa: E402
+from cxr.config import PROJECT_ROOT, load_config, load_params  # noqa: E402
 from cxr.data.labels import parse_findings, positive_weights  # noqa: E402
 from cxr.data.split import assign_splits  # noqa: E402
 
@@ -68,9 +68,34 @@ def main() -> None:
     test_list = read_list(raw / cfg["data"]["official_test_list"])
     print("Test split:", "official NIH test_list.txt" if test_list else "random 20% of patients")
     meta = assign_splits(meta, test_list, cfg["split"]["val_fraction"], cfg["project"]["seed"])
+    meta["source"] = "nih"
+
+    # Continuous training: optionally hold out training patients as a "future data" pool (demo),
+    # and add the labelled batches accepted by the ingestion step to the training split.
+    ing = load_params().get("ingest", {})
+    reserve = float(ing.get("reserve_fraction") or 0)
+    if reserve > 0:
+        pats = meta.loc[meta["split"] == "train", "Patient ID"].drop_duplicates().sample(
+            frac=reserve, random_state=cfg["project"]["seed"])
+        pool = meta["Patient ID"].isin(pats) & meta["split"].eq("train")
+        meta.loc[pool, ["Image Index", "Finding Labels", "Patient ID", "age", "sex", "view", "path"]].rename(
+            columns={"age": "Patient Age", "sex": "Patient Gender", "view": "View Position"}).to_csv(
+            out_dir / "future_pool.csv", index=False)
+        meta = meta[~pool]
+        print(f"Reserved {pool.sum():,} training images ({len(pats):,} patients) as the future-data pool")
+    acc_f = PROJECT_ROOT / ing.get("incoming_dir", "data/incoming") / "accepted.csv"
+    if acc_f.exists():
+        new = pd.read_csv(acc_f).rename(columns={"Patient Age": "age", "Patient Gender": "sex", "View Position": "view"})
+        new = new[~new["Image Index"].isin(meta["Image Index"])]
+        new["path"] = new["path"].map(lambda x: str(x) if Path(str(x)).is_absolute() else str(PROJECT_ROOT / str(x)))
+        new = parse_findings(new, cfg["labels"]["nih"], cfg["labels"].get("derived"))
+        new["cache_path"] = new["Image Index"].map(lambda n: str(cache_dir / n))
+        new["split"], new["source"] = "train", "incoming"
+        meta = pd.concat([meta, new[[c for c in meta.columns if c in new.columns]]], ignore_index=True)
+        print(f"Added {len(new):,} ingested images to the training split")
 
     keep = ["Image Index", "Patient ID", "Follow-up #", "age", "sex", "view", "path",
-            "cache_path", "Finding Labels"]
+            "cache_path", "Finding Labels", "source"]
     label_cols = cfg["labels"]["nih"] + list(cfg["labels"].get("derived", {})) + ["No_Finding"]
     meta[[c for c in keep if c in meta.columns] + label_cols + ["split"]].to_csv(
         out_dir / "splits.csv", index=False)

@@ -22,8 +22,7 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from cxr.config import load_config  # noqa: E402
 from cxr.evaluation import evaluate_logits  # noqa: E402
-from cxr.tracking import (base_tags, find_evaluated_run, load_eval_logits, log_config,  # noqa: E402
-                          setup_mlflow)
+from cxr.tracking import base_tags, find_evaluated_run, load_eval_logits, log_config, setup_mlflow  # noqa: E402
 
 
 def load_member(run_id: str | None, local: str | None) -> tuple[str, dict]:

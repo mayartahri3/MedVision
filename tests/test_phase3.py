@@ -12,8 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 from cxr.config import load_config  # noqa: E402
 from cxr.llm import ChatLLM, LLMError, MockLLM, parse_json  # noqa: E402
-from cxr.rag.assistant import (KnowledgeAssistant, check_citations, mock_rag_responder,  # noqa: E402
-                               normalize_citations)
+from cxr.rag.assistant import KnowledgeAssistant, check_citations, mock_rag_responder, normalize_citations  # noqa: E402
 from cxr.rag.index import HybridIndex, chunk_documents  # noqa: E402
 from cxr.rag.ingest import ingest_all, parse_ncbi_html  # noqa: E402
 from cxr.report.case import attention_region, build_case, findings_from_probabilities  # noqa: E402

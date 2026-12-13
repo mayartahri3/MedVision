@@ -1,6 +1,7 @@
 # CXR Assistant: FastAPI backend + React dashboard in one image (CPU).
 # Build:  docker compose up --build        then open http://localhost:8000
-# Models are NOT baked in: run scripts/fetch_serving_models.py first (it fills ./models).
+# Models are NOT baked in: at start the container fetches them from the MLflow Model Registry by alias
+# (MODEL_ALIAS=champion in production, challenger in staging). Set CXR_FETCH_MODELS=0 to mount ./models instead.
 
 # ---- 1. React build
 FROM node:22-alpine AS web
@@ -23,7 +24,11 @@ COPY src/ src/
 COPY api/ api/
 COPY scripts/ scripts/
 COPY data/knowledge/sources.yaml data/knowledge/qa_eval.yaml data/knowledge/
+COPY params.yaml ./
+COPY deploy/entrypoint.sh deploy/entrypoint.sh
 COPY --from=web /web/dist frontend/dist
+RUN sed -i 's/\r$//' deploy/entrypoint.sh && chmod +x deploy/entrypoint.sh && useradd -m app && mkdir -p data/serving models && chown -R app /app
+USER app
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"
-CMD ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+ENTRYPOINT ["deploy/entrypoint.sh"]

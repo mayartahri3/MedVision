@@ -1,0 +1,36 @@
+# Continuous training trigger from GitHub (the same flow also runs from Prefect schedules,
+# from new data in data/incoming/inbox and from the drift alert in Alertmanager).
+# Runs on the self-hosted runner, where the Prefect server and worker live (deploy/platform + flows/serve.py).
+name: CT
+
+on:
+  schedule:
+    - cron: "0 2 * * 0"          # Sundays 02:00 UTC: ingest pending data, retrain if enough
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: what to start
+        type: choice
+        options: [ingest-then-train, retrain-local, retrain-kaggle, drift-check]
+        default: retrain-local
+      epochs: { description: epochs for a local retrain, default: "2" }
+      subset: { description: images per split for a local retrain, default: "6000" }
+
+jobs:
+  trigger:
+    runs-on: [self-hosted, medvision]
+    env:
+      PREFECT_API_URL: http://localhost:4200/api
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start the Prefect deployment
+        shell: pwsh
+        run: |
+          $mode = "${{ inputs.mode || 'ingest-then-train' }}"
+          switch ($mode) {
+            "ingest-then-train" { prefect deployment run "ingest-new-data/hourly" --watch }
+            "retrain-local"     { prefect deployment run "continuous-training/ct-local" --param epochs=${{ inputs.epochs || 2 }} --param subset=${{ inputs.subset || 6000 }} --param trigger=github-manual --watch }
+            "retrain-kaggle"    { prefect deployment run "continuous-training/ct-kaggle" --param trigger=github-manual --watch }
+            "drift-check"       { prefect deployment run "drift-watch/daily" --watch }
+          }
+          if ($LASTEXITCODE -ne 0) { throw "flow run failed" }

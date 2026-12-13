@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from cxr.config import load_config  # noqa: E402
 from cxr.data.io import pad_to_square, read_xray, to_uint8  # noqa: E402
 
+
 def process(args: tuple[str, str, int]) -> bool:
     # size travels with the job: globals are not shared with spawned workers (Windows)
     src, dst, size = args
@@ -39,6 +40,7 @@ def main() -> None:
     ap.add_argument("--config", default=None)
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--limit", type=int, default=None, help="only N images (smoke test)")
+    ap.add_argument("--stamp", default=None, help="write a JSON summary here (DVC stage output)")
     args = ap.parse_args()
     cfg = load_config(args.config)
     size = cfg["preprocess"]["cache_size"]
@@ -52,6 +54,11 @@ def main() -> None:
     with ProcessPoolExecutor(max_workers=args.workers) as ex:
         ok = sum(ex.map(process, jobs, chunksize=64))
     print(f"Cached {ok:,}/{len(jobs):,} images at {size}px -> {Path(jobs[0][1]).parent}")
+    if args.stamp:
+        import json
+        Path(args.stamp).parent.mkdir(parents=True, exist_ok=True)
+        Path(args.stamp).write_text(json.dumps({"size": size, "images": len(jobs), "cached": ok,
+                                                "cache_dir": str(Path(jobs[0][1]).parent)}, indent=2))
 
 
 if __name__ == "__main__":

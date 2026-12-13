@@ -1,0 +1,90 @@
+# Continuous integration: every push and pull request.
+# lint (ruff) -> unit + integration tests (pytest, CPU, synthetic models) -> dashboard build
+# -> monitoring config check (promtool, amtool) -> Docker image build (not pushed; CD pushes)
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - run: pip install ruff==0.16.9
+      - run: ruff check . --output-format=github
+
+  test:
+    runs-on: ubuntu-latest
+    needs: lint
+    env:
+      MLFLOW_TRACKING_URI: sqlite:///${{ github.workspace }}/ci-mlflow.db   # never the real DagsHub server
+      CXR_FETCH_MODELS: "0"
+      DO_NOT_TRACK: "1"
+      MLFLOW_DISABLE_TELEMETRY: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11", cache: pip }
+      - name: Install (CPU PyTorch)
+        run: |
+          pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          grep -vE "^(torch|torchvision|faiss-cpu)" requirements.txt > /tmp/req.txt
+          pip install -r /tmp/req.txt evidently prometheus-client pytest
+      - name: Unit and integration tests (API latency included)
+        run: python -m pytest -q --junitxml=reports/junit.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: test-report, path: reports/junit.xml }
+
+  dashboard:
+    runs-on: ubuntu-latest
+    needs: lint
+    defaults: { run: { working-directory: frontend } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "22", cache: npm, cache-dependency-path: frontend/package-lock.json }
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+
+  monitoring-config:
+    runs-on: ubuntu-latest
+    needs: lint
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prometheus config and alert rules
+        run: |
+          docker run --rm -v "$PWD/deploy/platform/prometheus:/p" --entrypoint promtool prom/prometheus:v3.5.0 check config /p/prometheus.yml
+          docker run --rm -v "$PWD/deploy/platform/prometheus:/p" --entrypoint promtool prom/prometheus:v3.5.0 check rules /p/alerts.yml
+      - name: Alertmanager config
+        run: docker run --rm -v "$PWD/deploy/platform/alertmanager:/a" --entrypoint amtool prom/alertmanager:v0.28.1 check-config /a/alertmanager.yml
+      - name: Grafana dashboard is valid JSON
+        run: python -m json.tool deploy/platform/grafana/dashboards/medvision.json > /dev/null
+      - name: DVC pipeline is valid
+        run: |
+          pip install "dvc>=3.50"
+          dvc dag
+
+  docker:
+    runs-on: ubuntu-latest
+    needs: [test, dashboard]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build serving image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          tags: medvision:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

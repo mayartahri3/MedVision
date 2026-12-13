@@ -27,10 +27,11 @@ from mlflow import MlflowClient  # noqa: E402
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "scripts"))
+from fetch_serving_models import fetch_mode, selected_experiment  # noqa: E402
+
 from cxr.config import load_config  # noqa: E402
 from cxr.serving.mlflow_model import CXRServingModel, signature  # noqa: E402
 from cxr.tracking import setup_mlflow  # noqa: E402
-from fetch_serving_models import fetch_mode, selected_experiment  # noqa: E402
 
 PIP = ["torch", "torchvision", "monai", "pydicom", "opencv-python-headless", "numpy", "pandas", "scikit-learn",
        "pyyaml"]
@@ -48,7 +49,7 @@ def register(mode: str, experiment: str, name: str, alias: str, mlflow_experimen
         # A small dedicated run holds the packaged model. Logging into the training run itself makes
         # MLflow 3 copy every training metric onto the model, which DagsHub rejects (BAD_REQUEST).
         with mlflow.start_run(experiment_id=run.info.experiment_id, run_name=f"registry-{name}-{experiment}",
-                              tags={"type": "registry", "source_run": man["run_id"], "experiment": experiment,
+                              tags={"type": "registry", "source_run": man["run_id"], "registered_from": experiment,
                                     "mlflow.note.content": f"Packaged serving model for {name}, built from run "
                                                            f"{man['run_id']} ({experiment})."}):
             mlflow.log_params({"registered_model": name, "source_run": man["run_id"], "members": len(man["members"])})

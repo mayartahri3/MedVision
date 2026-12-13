@@ -31,3 +31,13 @@ models/
 frontend/node_modules/
 frontend/dist/
 frontend/*.tsbuildinfo
+
+# DVC pipeline outputs and incoming image batches (tracked by DVC, not git)
+/artifacts
+# exact folder names only: DVC mis-reads wildcard rules here and would stop seeing images.dvc
+/data/incoming/images/
+/data/incoming/inbox/*
+!/data/incoming/inbox/.gitkeep
+.prefect/
+deploy/.secrets.env
+deploy/state/*.json

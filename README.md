@@ -16,7 +16,7 @@ See [`docs/SCOPE.md`](docs/SCOPE.md) for scope, label decisions and success crit
 | 2. Model | 4 Training · 5 Evaluation & calibration · 6 Grad-CAM, multi-model experiments | ✅ baseline trained (test AUROC 0.8075); experiments ready |
 | 3. Generative AI | 7 Report generation · 8 RAG assistant | ✅ evaluated (0 final guardrail violations, RAG citation validity 1.0) |
 | 4. Application | 9 FastAPI + React workstation, human validation, MLflow registry + serving monitoring | ✅ |
-| 5. Delivery | 10 CI, model card, deployment | ⏳ |
+| 5. Delivery | 10 Model card, fairness · MLOps: DVC pipeline, registry promotion, Prefect, CI/CD/CT, monitoring | ✅ |
 
 ## Repository layout
 ```
@@ -69,7 +69,22 @@ api/monitoring.py          serving monitoring: MLflow run per session + /api/mon
 api/                       FastAPI backend (main.py routes, service.py logic, db.py SQLite store)
 frontend/                  React + TypeScript dashboard (Vite)
 Dockerfile, docker-compose.yml  one container: API + built dashboard
-tests/                     pytest unit tests
+tests/                     pytest: unit, integration, API latency, MLOps
+
+params.yaml, dvc.yaml      DVC pipeline: prepare -> cache -> train -> evaluate -> register
+scripts/pipeline.py        the pipeline stages (outputs in artifacts/)
+src/cxr/data/ingest.py     validation of new labelled batches (schema, labels, view, duplicates, leakage)
+src/cxr/registry.py        quality gate, promotion, rollback (MLflow aliases)
+scripts/promote.py         status / gate / promote / rollback from the command line
+scripts/drift_report.py    Evidently drift report: production predictions vs test set
+scripts/performance_report.py  monitoring and performance report (+ load test)
+scripts/make_demo_batch.py "new" labelled batch from the held-out pool (demo)
+api/observability.py       JSON logs, prediction log, Prometheus metrics
+flows/                     Prefect flows (ingestion, continuous training, drift watch, health) + schedules
+kaggle/ct/                 Kaggle kernel for full continuous-training runs on GPU
+Dockerfile.train           training image (CUDA, runs `dvc repro`)
+deploy/                    staging/prod compose, deploy + rollback scripts, monitoring platform
+.github/workflows/         CI, CD, CT
 ```
 
 ## Quick start
@@ -314,15 +329,47 @@ Serving monitoring logs to `MLFLOW_TRACKING_URI` when it is set (DagsHub), other
 `data/serving/mlflow.db` (`mlflow ui --backend-store-uri sqlite:///data/serving/mlflow.db`). Turn it off with
 `serving.monitoring.enabled: false`.
 
-## Data versioning (DVC) and tracking (MLflow)
-```bash
-dvc init
-dvc add data/processed/splits.csv data/processed/pos_weight.csv
-git add data/processed/*.dvc .gitignore && git commit -m "Track patient-level splits"
-# optional remote, e.g. DagsHub:  dvc remote add -d origin https://dagshub.com/<user>/cxr-assistant.dvc
+## Step 10: model card and subgroup analysis
+
+```powershell
+python scripts/fairness.py      # AUROC, sensitivity, specificity by sex, age band and view (+ CIs), logged to fairness/
+python scripts/model_card.py    # docs/MODEL_CARD.md from MLflow, logged to model_card/
 ```
-The raw 45 GB dataset is **not** versioned. It stays on Kaggle, and only the split definition is tracked,
-which is enough to reproduce every experiment.
+Run them on Kaggle (last cells of notebook 04) or locally with the DagsHub variables set and `splits.csv` available.
+
+## MLOps
+
+| Requirement | Implementation |
+|---|---|
+| Code versioning | Git; commits by the flows are plain (`data: ingest …`, `train: continuous training …`) |
+| Data versioning | DVC pipeline `dvc.yaml` + `params.yaml`; new images in `data/incoming/images` (DVC); remote on DagsHub |
+| Experiment tracking | MLflow on DagsHub: params, metrics, curves, per-label figures, datasets, system metrics, fairness, model card |
+| Model registry | `cxr-ensemble`, `cxr-fast` with aliases `@challenger` (staging) and `@champion` (prod); quality gate, promotion, rollback |
+| Training environment | `Dockerfile.train` (CUDA); Kaggle kernels for full runs |
+| Tests | `pytest`: unit, integration (API with a tiny model), API latency, ingestion, registry, drift, logs (73 tests) |
+| Serving | FastAPI with Swagger (`/docs`), multi-stage Docker image (non-root, health check) |
+| Orchestration | Prefect 3: `ingest-new-data` hourly, `drift-watch` daily, `model-health` every 15 min, `continuous-training` local or Kaggle |
+| CI | GitHub Actions `ci.yml`: ruff, pytest, dashboard build, promtool / amtool, `dvc dag`, Docker build |
+| CD | `cd.yml`: image to GHCR, staging, smoke test, approval, production; rollback by hand |
+| CT | new data, drift alert, schedule or by hand → retrain → challenger → gate → promotion (`ct.yml`, Prefect, Alertmanager) |
+| Environments | dev (local), staging :8001, prod :8000 (local Docker) |
+| Monitoring | JSON logs, prediction log, Prometheus metrics, Grafana dashboard, Alertmanager rules, Evidently drift |
+
+Guides: [architecture](docs/ARCHITECTURE.md) · [deployment](docs/DEPLOYMENT.md) · [monitoring](docs/MONITORING.md) ·
+[10-minute demo](docs/DEMO.md) · [model card](docs/MODEL_CARD.md) (generated by `scripts/model_card.py`).
+
+```powershell
+dvc repro                                  # whole pipeline; only changed stages rerun
+dvc metrics show                           # artifacts/eval/summary.json
+python scripts/promote.py status           # champion / challenger of each model
+```
+
+The raw 45 GB dataset is **not** versioned. It stays on Kaggle; the pipeline versions the splits, the new
+images and every derived artifact, which is enough to reproduce each model.
+
+**No cross-validation.** Each of the 3 backbones takes hours of Kaggle GPU time per training run; K-fold would multiply that by K.
+Instead, a patient-level validation set selects and calibrates, and the official NIH test list (25 596 images)
+gives patient-bootstrap 95% confidence intervals.
 
 ## Key design choices
 - **Patient-level splits.** NIH patients have up to hundreds of follow-up images. Splitting by image leaks patients into the test set.

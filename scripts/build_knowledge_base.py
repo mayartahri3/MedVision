@@ -59,6 +59,7 @@ def main() -> None:
 
     if not args.no_mlflow:
         import mlflow
+
         from cxr.tracking import base_tags, setup_mlflow
         setup_mlflow(cfg)
         with mlflow.start_run(run_name="knowledge-base"):

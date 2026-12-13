@@ -1,0 +1,31 @@
+# ---------------------------------------------------------------
+# Pipeline parameters (tracked by DVC). `dvc repro` re-runs only the stages whose
+# parameters, code or data changed. Everything under `overrides` is merged on top of
+# configs/config.yaml (after the experiment's own settings), for every script.
+# ---------------------------------------------------------------
+pipeline:
+  experiment: efficientnet_v2_s_320   # recipe from configs/experiments.yaml
+  epochs: null              # null = the recipe's own; small number for a quick retrain
+  subset: null              # images per split; e.g. 4000 for a quick continuous-training run
+  workers: null             # data-loader workers; null = the recipe's own (lower it on a machine with little RAM)
+  init_from: null           # null = ImageNet weights; "champion" = fine-tune the served fast model
+  pretrained: true          # ImageNet initialisation when not fine-tuning
+  n_bootstrap: 200          # test-set bootstrap samples for confidence intervals
+  register_alias: challenger      # a newly trained model is registered under this alias
+  promote:
+    metric: val_mean_auroc_14_calibrated   # chosen on validation, never on test
+    min_gain: 0.002          # must beat the champion by this margin to be promoted
+    auto: true               # promote automatically when the gate passes (false: manual, scripts/promote.py)
+
+ingest:
+  incoming_dir: data/incoming       # new labelled batches (NIH CSV format + images)
+  reserve_fraction: 0.0             # >0: hold out this share of training patients as a
+                                    # "future data" pool to simulate arriving data (demo)
+
+overrides:
+  split:
+    val_fraction: 0.10
+  eval:
+    band:
+      sensitivity: 0.90
+      specificity: 0.90

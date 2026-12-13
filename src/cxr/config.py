@@ -10,6 +10,15 @@ import yaml
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CONFIG = PROJECT_ROOT / "configs" / "config.yaml"
 EXPERIMENTS = PROJECT_ROOT / "configs" / "experiments.yaml"
+PARAMS = PROJECT_ROOT / "params.yaml"
+
+
+def load_params() -> dict[str, Any]:
+    """params.yaml (DVC pipeline parameters); empty when absent."""
+    if not PARAMS.exists():
+        return {}
+    with open(PARAMS, encoding="utf-8") as f:
+        return yaml.safe_load(f) or {}
 
 
 def deep_merge(base: dict[str, Any], over: dict[str, Any]) -> dict[str, Any]:
@@ -20,12 +29,12 @@ def deep_merge(base: dict[str, Any], over: dict[str, Any]) -> dict[str, Any]:
 
 
 def list_experiments() -> dict[str, Any]:
-    with open(EXPERIMENTS, "r", encoding="utf-8") as f:
+    with open(EXPERIMENTS, encoding="utf-8") as f:
         return yaml.safe_load(f) or {}
 
 
 def load_config(path: str | Path | None = None, experiment: str | None = None) -> dict[str, Any]:
-    with open(path or DEFAULT_CONFIG, "r", encoding="utf-8") as f:
+    with open(path or DEFAULT_CONFIG, encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
 
     # Experiment overrides; each experiment writes to its own output folders
@@ -43,6 +52,20 @@ def load_config(path: str | Path | None = None, experiment: str | None = None) -
         cfg["experiment"] = {"name": experiment, "description": description}
     else:
         cfg["experiment"] = {"name": "default", "description": "base config"}
+
+    # CXR_RUN_SUFFIX (continuous training): "efficientnet_v2_s_320" becomes e.g.
+    # "efficientnet_v2_s_320-ct-20261213" with its own output folders and MLflow run, so a quick
+    # retrain is never mistaken for the original full training of the same recipe.
+    suffix = os.getenv("CXR_RUN_SUFFIX")
+    if suffix and experiment:
+        cfg["experiment"]["name"] = f"{experiment}-{suffix}"
+        for sec, key in (("train", "checkpoint_dir"), ("eval", "out_dir"), ("explain", "out_dir")):
+            cfg[sec][key] = cfg[sec][key].replace(f"/{experiment}/", f"/{experiment}-{suffix}/")
+
+    # params.yaml overrides (DVC-tracked) apply on top of the base config and the experiment.
+    over = load_params().get("overrides") or {}
+    if over:
+        cfg = deep_merge(cfg, over)
 
     # Env overrides make the same config work on Kaggle, Colab and Windows.
     if os.getenv("CXR_DATA_ROOT"):

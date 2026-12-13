@@ -1,0 +1,13 @@
+{
+  "id": "mayartahri/medvision-continuous-training",
+  "title": "MedVision continuous training",
+  "code_file": "ct_kaggle.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_internet": true,
+  "dataset_sources": ["nih-chest-xrays/data"],
+  "kernel_sources": ["mayartahri/PHASE1-NOTEBOOK-SLUG"],
+  "competition_sources": []
+}

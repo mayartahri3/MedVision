@@ -1,0 +1,45 @@
+# MLOps platform (local): Prefect server (orchestration UI), Prometheus (metrics + alert rules),
+# Alertmanager (routes alerts to the API, which starts retraining), Grafana (dashboards).
+#   docker compose -f deploy/platform/docker-compose.yml up -d
+# UIs: Prefect http://localhost:4200  Prometheus http://localhost:9090  Alertmanager http://localhost:9093
+#      Grafana http://localhost:3000 (admin / medvision, dashboard "MedVision production")
+name: medvision-platform
+services:
+  prefect:
+    image: prefecthq/prefect:3-latest
+    command: prefect server start --host 0.0.0.0
+    ports: ["4200:4200"]
+    environment:
+      PREFECT_UI_API_URL: http://localhost:4200/api
+    volumes: [prefect:/root/.prefect]
+    restart: unless-stopped
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=30d"]
+    ports: ["9090:9090"]
+    volumes:
+      - ./prometheus:/etc/prometheus:ro
+      - prometheus:/prometheus
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    restart: unless-stopped
+  alertmanager:
+    image: prom/alertmanager:v0.28.1
+    ports: ["9093:9093"]
+    volumes: [./alertmanager:/etc/alertmanager:ro]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    restart: unless-stopped
+  grafana:
+    image: grafana/grafana:12.1.0
+    ports: ["3000:3000"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: medvision
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/medvision.json
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana:/var/lib/grafana
+    restart: unless-stopped
+volumes:
+  prefect:
+  prometheus:
+  grafana:

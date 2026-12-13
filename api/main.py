@@ -12,15 +12,16 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT))
+from api import observability as obs  # noqa: E402
 from api.service import Services  # noqa: E402
 
 services: Services | None = None
@@ -40,6 +41,23 @@ app = FastAPI(title="CXR Assistant API", version="1.0",
               lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
                    allow_methods=["*"], allow_headers=["*"])
+
+
+@app.middleware("http")
+async def http_metrics(request: Request, call_next):
+    import time
+    t0 = time.perf_counter()
+    status = 500
+    try:
+        response = await call_next(request)
+        status = response.status_code
+        return response
+    finally:
+        route = request.scope.get("route")
+        path = getattr(route, "path", None) or ("/static" if request.url.path.startswith("/assets") else "other")
+        if path != "/metrics":
+            obs.HTTP_REQUESTS.labels(method=request.method, route=path, status=str(status)).inc()
+            obs.HTTP_LATENCY.labels(route=path).observe(time.perf_counter() - t0)
 
 
 def svc() -> Services:
@@ -82,7 +100,7 @@ def create_case(file: UploadFile = File(...), mode: str | None = Form(None)):
     try:
         return svc().create_case(file.filename or "upload.png", file.file.read(), mode)
     except ValueError as e:
-        raise HTTPException(400, str(e))
+        raise HTTPException(400, str(e)) from e
 
 
 @app.get("/api/cases")
@@ -122,7 +140,7 @@ def ask(case_id: str, body: AskIn):
     try:
         return svc().ask(case_id, body.question)
     except RuntimeError as e:
-        raise HTTPException(503, str(e))
+        raise HTTPException(503, str(e)) from e
 
 
 @app.post("/api/ask")
@@ -130,7 +148,7 @@ def ask_general(body: AskIn):
     try:
         return svc().ask(None, body.question)
     except RuntimeError as e:
-        raise HTTPException(503, str(e))
+        raise HTTPException(503, str(e)) from e
 
 
 @app.post("/api/cases/{case_id}/review")
@@ -152,6 +170,23 @@ def stats():
 def monitoring():
     """Latency, flag rates vs test set (drift), report generation, reviews, RAG; plus the MLflow run."""
     return svc().monitoring()
+
+
+@app.get("/metrics", include_in_schema=False)
+def metrics():
+    """Prometheus scrape endpoint."""
+    return Response(obs.metrics_payload(services.drift if services else None), media_type="text/plain; version=0.0.4")
+
+
+@app.post("/api/alerts")
+def alerts_webhook(payload: dict):
+    """Alertmanager webhook: records alerts; a firing alert labelled action=retrain starts continuous training."""
+    return svc().handle_alerts(payload)
+
+
+@app.get("/api/alerts")
+def recent_alerts():
+    return svc().alerts
 
 
 @app.get("/api/feedback.csv")

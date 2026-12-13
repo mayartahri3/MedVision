@@ -17,11 +17,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import sys
 from pathlib import Path
-
-import os
 
 os.environ.setdefault("MLFLOW_ENABLE_ARTIFACTS_PROGRESS_BAR", "false")
 import mlflow  # noqa: E402
@@ -48,6 +47,21 @@ def selected_experiment(mlflow_experiment: str) -> str:
     return str(runs.iloc[0]["tags.selected_experiment"])
 
 
+def save_reference(run_id: str, out: Path) -> None:
+    """Test-set predictions of the served model: the reference distribution for drift reports."""
+    import tempfile
+
+    import pandas as pd
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            f = mlflow.artifacts.download_artifacts(run_id=run_id, artifact_path="eval/test_predictions.csv", dst_path=tmp)
+            df = pd.read_csv(f)
+        keep = [c for c in df.columns if c.startswith("p_")] + [c for c in ("view",) if c in df.columns]
+        df[keep].to_csv(out / "reference_predictions.csv", index=False)
+    except Exception as e:  # drift reports are optional; serving does not need this file
+        print(f"  (no reference predictions for drift reports: {e})")
+
+
 def fetch_mode(mode: str, experiment: str, out_root: Path, mlflow_experiment: str) -> dict:
     run_id = find_evaluated_run(experiment, mlflow_experiment)
     run = mlflow.get_run(run_id)
@@ -72,6 +86,7 @@ def fetch_mode(mode: str, experiment: str, out_root: Path, mlflow_experiment: st
                 "test_mean_auroc": run.data.metrics.get("test_mean_auroc_14"),
                 "val_mean_auroc": run.data.metrics.get("val_mean_auroc_14_calibrated")}
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2))
+    save_reference(run_id, out)
     print(f"  [{mode}] {experiment}: test AUROC {manifest['test_mean_auroc']} -> {out}")
     return manifest
 
@@ -101,6 +116,8 @@ def fetch_registered(mode: str, name: str, alias: str, out_root: Path) -> dict |
     man["registry"] = {"name": name, "version": str(mv.version), "alias": alias,
                        "uri": f"models:/{name}@{alias}"}
     (out / "manifest.json").write_text(json.dumps(man, indent=2))
+    if not (out / "reference_predictions.csv").exists() and man.get("run_id"):
+        save_reference(man["run_id"], out)
     print(f"  [{mode}] {name} v{mv.version} (@{alias}): {man['name']}, test AUROC {man.get('test_mean_auroc')} -> {out}")
     return man
 
@@ -112,6 +129,7 @@ def main() -> None:
     ap.add_argument("--fast", default=None, help="experiment to serve as 'fast'")
     ap.add_argument("--source", choices=["registry", "runs"], default="registry")
     ap.add_argument("--alias", default=None, help="registry alias (default: serving.registry.alias)")
+    ap.add_argument("--fallback-alias", default=None, help="alias to use when --alias has no version (e.g. staging: champion)")
     args = ap.parse_args()
     cfg = load_config(args.config)
     setup_mlflow(cfg)
@@ -123,6 +141,9 @@ def main() -> None:
                                     ("fast", args.fast, cfg["serving"]["fast_experiment"])):
         if args.source == "registry" and not explicit and reg.get(mode):
             if fetch_registered(mode, reg[mode], alias, out_root):
+                continue
+            if args.fallback_alias and fetch_registered(mode, reg[mode], args.fallback_alias, out_root):
+                print(f"  [{mode}] no @{alias} version: serving @{args.fallback_alias}")
                 continue
             print(f"  [{mode}] {reg[mode]}@{alias} not in the registry: using the evaluated runs "
                   "(register with scripts/register_models.py)")

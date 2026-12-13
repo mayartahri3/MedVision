@@ -12,6 +12,7 @@ from typing import Any
 
 import cv2
 
+from api import observability as obs
 from api.db import DB
 from api.monitoring import MlflowMonitor, expected_rates, summarize
 from cxr.config import PROJECT_ROOT, load_config
@@ -92,6 +93,15 @@ class Services:
             **{f"registry.{m}": f"{man['registry']['name']} v{man['registry']['version']}"
                for m, man in self.manifests.items() if man.get("registry")},
             "llm": f"{self.cfg['llm']['provider']}:{self.cfg['llm']['model']}"})
+        self.log = obs.setup_logging()
+        self.predlog = obs.PredictionLog(self.data_dir / "logs" / "predictions.jsonl")
+        self.drift = obs.DriftGauges(lambda: summarize(self.db.monitoring_rows(limit=500), self.expected))
+        self.alerts: list[dict[str, Any]] = []
+        for m, man in self.manifests.items():
+            obs.MODEL_INFO.labels(mode=m, model=man["name"],
+                                  version=(man.get("registry") or {}).get("version", "run")).set(1)
+        obs.event(self.log, "service started", modes=self.modes,
+                  models={m: (man.get("registry") or {}).get("uri", man["name"]) for m, man in self.manifests.items()})
         self.kb = None
         self.kb_error = None
         try:
@@ -141,6 +151,7 @@ class Services:
         covered: list[str] = []
         if self.kb:
             import yaml
+
             from cxr.rag.assistant import RETRIEVAL_EXPANSION
             man = yaml.safe_load(_path(self.cfg["rag"]["manifest"]).read_text())
             covered = sorted({l for src in man["sources"] for l in src.get("labels", [])} | set(RETRIEVAL_EXPANSION))
@@ -174,6 +185,8 @@ class Services:
         except Exception as e:
             import shutil
             shutil.rmtree(d, ignore_errors=True)
+            obs.ERRORS.labels(stage="predict").inc()
+            obs.event(self.log, "prediction failed", filename=filename, error=str(e))
             raise ValueError(f"could not read the image: {e}") from e
         cv2.imwrite(str(d / "image.png"), result["image"])
         result["timing"]["input_mean"] = round(float(result["image"].mean()) / 255, 4)
@@ -188,6 +201,7 @@ class Services:
                   "timing": result["timing"]}
         self.db.insert_case(record)
         self.monitor.emit("case", mode=record["mode"], findings=result["findings"], timing=result["timing"])
+        self._observe_prediction(case_id, record, pred)
         self.queue_report(case_id)
         return self.get_case(case_id)
 
@@ -195,17 +209,82 @@ class Services:
         self.db.set_report(case_id, "pending", None, None)
         self.executor.submit(self._generate_report, case_id)
 
+    def _observe_prediction(self, case_id: str, record: dict[str, Any], pred: ServingPredictor) -> None:
+        t, mode = record["timing"], record["mode"]
+        obs.PREDICTIONS.labels(mode=mode).inc()
+        obs.PREDICT_LATENCY.labels(mode=mode).observe(t["predict_s"])
+        obs.GRADCAM_LATENCY.observe(t.get("gradcam_s", 0))
+        for f in record["findings"]:
+            obs.FINDINGS.labels(finding=f["label"], status=f["status"]).inc()
+        if t.get("input_check"):
+            obs.INPUT_WARNINGS.inc()
+        version = (self.manifests.get(mode, {}).get("registry") or {}).get("version")
+        self.predlog.write({"case_id": case_id, "mode": mode, "model": pred.name, "model_version": version,
+                            "predict_s": t["predict_s"], "input_mean": t.get("input_mean"), "input_std": t.get("input_std"),
+                            "input_warnings": t.get("input_check", []),
+                            "probs": {f["label"]: round(f["probability"], 5) for f in record["findings"]},
+                            "status": {f["label"]: f["status"] for f in record["findings"]}})
+        obs.event(self.log, "prediction", case_id=case_id, mode=mode, model_version=version, predict_s=t["predict_s"],
+                  flagged=[f["label"] for f in record["findings"] if f["status"] == "positive"],
+                  input_warnings=len(t.get("input_check", [])))
+
+    # ---- alerts (Alertmanager webhook) -> continuous training
+    def handle_alerts(self, payload: dict[str, Any]) -> dict[str, Any]:
+        triggered = None
+        for a in payload.get("alerts", []):
+            name, status = a.get("labels", {}).get("alertname", "unknown"), a.get("status", payload.get("status", ""))
+            obs.ALERTS.labels(alertname=name, status=status).inc()
+            item = {"alertname": name, "status": status, "severity": a.get("labels", {}).get("severity"),
+                    "summary": a.get("annotations", {}).get("summary"), "startsAt": a.get("startsAt")}
+            self.alerts = ([item] + self.alerts)[:50]
+            obs.event(self.log, "alert", **item)
+            if status == "firing" and a.get("labels", {}).get("action") == "retrain":
+                triggered = self.trigger_retraining(reason=f"alert {name}")
+        return {"received": len(payload.get("alerts", [])), "retraining": triggered}
+
+    def trigger_retraining(self, reason: str) -> dict[str, Any]:
+        """Start the Prefect continuous-training deployment (REST API), with a cooldown."""
+        import time
+
+        import httpx
+        url = os.getenv("PREFECT_API_URL")
+        dep = os.getenv("CXR_CT_DEPLOYMENT", "continuous-training/ct-local")
+        cooldown = float(os.getenv("CXR_CT_COOLDOWN_H", "6")) * 3600
+        stamp = self.data_dir / "last_retraining_trigger.json"
+        last = json.loads(stamp.read_text()).get("at", 0) if stamp.exists() else 0
+        if not url:
+            return {"started": False, "why": "PREFECT_API_URL not set"}
+        if time.time() - last < cooldown:
+            return {"started": False, "why": "cooldown"}
+        try:
+            flow, name = dep.split("/", 1)
+            d = httpx.get(f"{url}/deployments/name/{flow}/{name}", timeout=10).raise_for_status().json()
+            run = httpx.post(f"{url}/deployments/{d['id']}/create_flow_run", timeout=10,
+                             json={"parameters": {"trigger": reason}}).raise_for_status().json()
+        except Exception as e:
+            obs.ERRORS.labels(stage="retraining_trigger").inc()
+            return {"started": False, "why": str(e)}
+        stamp.write_text(json.dumps({"at": time.time(), "flow_run": run.get("id"), "reason": reason}))
+        obs.event(self.log, "retraining triggered", reason=reason, flow_run=run.get("id"))
+        return {"started": True, "flow_run": run.get("id")}
+
     def _generate_report(self, case_id: str) -> None:
         c = self.db.get_case(case_id)
         try:
             r = self.reporter.generate(c["case"])
             payload = {k: v for k, v in r.to_dict().items() if k != "case"}
             self.db.set_report(case_id, "ready", payload, r.markdown)
+            obs.REPORTS.labels(source=payload.get("source") or "unknown").inc()
+            if payload.get("latency_s") is not None:
+                obs.REPORT_LATENCY.observe(payload["latency_s"])
             self.monitor.emit("report", source=payload.get("source"), latency_s=payload.get("latency_s"),
                               violations=len(payload.get("violations_first") or []))
         except Exception as e:
             self.db.set_report(case_id, "failed", {"error": str(e)}, None)
             self.monitor.emit("report", source=None)
+            obs.REPORTS.labels(source="failed").inc()
+            obs.ERRORS.labels(stage="report").inc()
+            obs.event(self.log, "report failed", case_id=case_id, error=str(e))
 
     def get_case(self, case_id: str) -> dict[str, Any] | None:
         return self.db.get_case(case_id)
@@ -221,6 +300,7 @@ class Services:
             s.pop("labels", None)
         self.db.add_question(case_id, question, a)
         self.monitor.emit("question", refused=a.get("refused"), latency_s=a.get("latency_s"))
+        obs.QUESTIONS.labels(refused=str(bool(a.get("refused"))).lower()).inc()
         return a
 
     def review(self, case_id: str, decision: str, final_md: str | None, comment: str | None,
@@ -233,4 +313,6 @@ class Services:
             ratio = round(1 - SequenceMatcher(None, ai_md, final).ratio(), 4)
         self.db.add_review(case_id, decision, reviewer, comment, ai_md, final, ratio)
         self.monitor.emit("review", decision=decision, edit_ratio=ratio)
+        obs.REVIEWS.labels(decision=decision).inc()
+        obs.event(self.log, "review", case_id=case_id, decision=decision, edit_ratio=ratio)
         return self.db.get_case(case_id)

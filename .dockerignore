@@ -14,3 +14,10 @@ mlflow.db
 demo
 reports
 notebooks
+artifacts
+data/incoming
+.dvc/cache
+.dvc/tmp
+.prefect
+deploy/.secrets.env
+deploy/state

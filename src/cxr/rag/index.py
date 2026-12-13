@@ -53,7 +53,7 @@ class TfidfEmbedder:
         from sklearn.feature_extraction.text import TfidfVectorizer
         self.vec = TfidfVectorizer(ngram_range=(1, 2), sublinear_tf=True, stop_words="english", min_df=1)
 
-    def fit(self, texts: list[str]) -> "TfidfEmbedder":
+    def fit(self, texts: list[str]) -> TfidfEmbedder:
         self.vec.fit(texts)
         return self
 
@@ -103,7 +103,7 @@ class HybridIndex:
 
     # -- build / persist
     @classmethod
-    def build(cls, chunks: list[dict[str, Any]], embedder_spec: str) -> "HybridIndex":
+    def build(cls, chunks: list[dict[str, Any]], embedder_spec: str) -> HybridIndex:
         texts = [c["embed_text"] for c in chunks]
         t0 = time.time()
         emb = make_embedder(embedder_spec).fit(texts)
@@ -130,7 +130,7 @@ class HybridIndex:
         (out / "meta.json").write_text(json.dumps(self.meta, indent=2))
 
     @classmethod
-    def load(cls, path: Path) -> "HybridIndex":
+    def load(cls, path: Path) -> HybridIndex:
         path = Path(path)
         meta = json.loads((path / "meta.json").read_text())
         chunks = [json.loads(line) for line in open(path / "chunks.jsonl", encoding="utf-8")]
