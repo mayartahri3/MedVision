@@ -58,6 +58,20 @@ def _case_terms(case: dict[str, Any] | None) -> list[str]:
     return [f["term"] for f in case.get("positive", []) + case.get("uncertain", [])]
 
 
+# Umbrella terms that no source uses as its topic: search with the terms the sources actually use.
+# Only the retrieval query changes; the question given to the LLM stays the user's own.
+RETRIEVAL_EXPANSION: dict[str, str] = {
+    "Lung_Opacity": "airspace opacity consolidation infiltrate pneumonia",
+    "Infiltration": "infiltrate airspace opacity consolidation pneumonia",
+}
+
+
+def _expand(query: str) -> str:
+    ql = query.lower()
+    extra = [exp for lab, exp in RETRIEVAL_EXPANSION.items() if any(w in ql for w in TERMS[lab][1])]
+    return f"{query} ({'; '.join(extra)})" if extra else query
+
+
 def _mentions_any_label(q: str) -> bool:
     ql = q.lower()
     return any(w in ql for _, (_, lex) in TERMS.items() for w in lex)
@@ -77,6 +91,7 @@ class KnowledgeAssistant:
         terms = _case_terms(case)
         if terms and not _mentions_any_label(question):     # "what does this finding mean?"
             query = f"{question} ({', '.join(terms)})"
+        query = _expand(query)
         dense, sparse = self.index.best_relevance(query)
         hits = self.index.search(query, k or self.cfg["top_k"], self.cfg["retrieval"])
         return query, hits, dense, sparse

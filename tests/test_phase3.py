@@ -232,3 +232,13 @@ def test_limited_uncertain_findings_grouped_and_safe():
     r = template_report(c)
     assert r["findings"].count("Nonspecific findings cannot be excluded") == 1
     assert validate(r, c) == []
+
+
+def test_umbrella_terms_expand_retrieval_only(kb):
+    from cxr.rag.assistant import _expand
+    assert "consolidation" in _expand("What are the radiographic signs of lung opacity?")
+    assert "consolidation" in _expand("What does a pulmonary infiltrate look like?")
+    assert _expand("What is a pneumothorax?") == "What is a pneumothorax?"
+    cfg, idx = kb
+    a = KnowledgeAssistant(idx, MockLLM(mock_rag_responder), cfg).ask("What are the signs of lung opacity?")
+    assert a.question == "What are the signs of lung opacity?" and "consolidation" in a.retrieval_query

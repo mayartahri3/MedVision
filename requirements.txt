@@ -25,3 +25,9 @@ beautifulsoup4
 pypdf
 sentence-transformers   # dense retrieval (BAAI/bge-small-en-v1.5); "tfidf" works without it
 faiss-cpu               # optional: FAISS index (exact NumPy search otherwise)
+
+# Phase 4 - application
+fastapi>=0.110
+uvicorn[standard]>=0.29
+python-multipart>=0.0.9
+httpx                   # FastAPI TestClient (tests)

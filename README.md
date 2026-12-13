@@ -14,8 +14,9 @@ See [`docs/SCOPE.md`](docs/SCOPE.md) for scope, label decisions and success crit
 |---|---|---|
 | 1. Foundations | 1 Scope & setup · 2 Data & EDA · 3 Preprocessing | ✅ code ready |
 | 2. Model | 4 Training · 5 Evaluation & calibration · 6 Grad-CAM, multi-model experiments | ✅ baseline trained (test AUROC 0.8075); experiments ready |
-| 3. Generative AI | 7 Report generation · 8 RAG assistant | ✅ code ready |
-| 4. Application | 9 FastAPI + dashboard · 10 Docker, CI, docs | ⏳ |
+| 3. Generative AI | 7 Report generation · 8 RAG assistant | ✅ evaluated (0 final guardrail violations, RAG citation validity 1.0) |
+| 4. Application | 9 FastAPI + React workstation, human validation, MLflow registry + serving monitoring | ✅ |
+| 5. Delivery | 10 CI, model card, deployment | ⏳ |
 
 ## Repository layout
 ```
@@ -58,6 +59,16 @@ scripts/rag_eval.py        Step 8b - retrieval ablation, relevance gate, cited a
 scripts/report_eval.py     Step 7b - guardrail violations, fallbacks, agreement with ground truth
 scripts/demo_report.py     one X-ray end to end: prediction, heatmaps, report, cited Q&A
 notebooks/05_phase3_genai.ipynb  Phase 3 on Kaggle (CPU)
+src/cxr/serving/predictor.py  serving predictor: ensemble or single model, exactly as evaluated
+scripts/fetch_serving_models.py  download the served models (registry alias, else runs) into models/
+scripts/register_models.py  register ensemble + fast as MLflow pyfunc models, set the champion alias
+scripts/enrich_runs.py     backfill run descriptions + per-label figures on existing MLflow runs
+src/cxr/run_report.py      run description, per-label figures, metrics table (used by evaluate too)
+src/cxr/serving/mlflow_model.py  the serving bundle as an MLflow pyfunc model
+api/monitoring.py          serving monitoring: MLflow run per session + /api/monitoring
+api/                       FastAPI backend (main.py routes, service.py logic, db.py SQLite store)
+frontend/                  React + TypeScript dashboard (Vite)
+Dockerfile, docker-compose.yml  one container: API + built dashboard
 tests/                     pytest unit tests
 ```
 
@@ -193,6 +204,115 @@ python scripts/report_eval.py --experiment efficientnet_v2_s_320 --n 60
 python scripts/demo_report.py --image some_xray.png --experiment efficientnet_v2_s_320 --ask "What does this finding mean?"
 ```
 Set `llm.provider: mock` in `config.yaml` to run everything offline (deterministic answers).
+
+## Phase 4: application (Step 9)
+
+A reading workstation for one radiologist: **FastAPI** backend + **React** dashboard, one process.
+
+```
+Browser (React)  --->  FastAPI  --->  ServingPredictor (ensemble | fast)  -> findings + Grad-CAM
+                          |------->  ReportGenerator (LLM + guardrails, background thread)
+                          |------->  KnowledgeAssistant (RAG, cited)
+                          '------->  SQLite: cases, reports, radiologist reviews, questions
+```
+
+**Radiologist interface (MedVision)**: a dark reading room with frosted-glass panels, in clinical language only.
+- *Reading screen*: the X-ray fills the centre, a scan line sweeps across it when a study opens, and the AI's
+  attention appears as a highlight with a glass note pinned where it looked most.
+  "Press a finding to see where the AI looked": each finding moves the highlight and the note.
+- *Findings are grouped the way a report is written*: lung opacity, consolidation, infiltrate and pneumonia
+  become one "Airspace opacity" finding (with the note that a radiograph alone cannot tell them apart);
+  nodule and mass become "Nodule or mass". Each shows a likelihood word (Likely, Possible, Not suggested), its
+  probability, and how unusual that is ("28× a typical X-ray"), so a calibrated 12% for a rare label is not misread.
+  Findings not suggested stay behind "Show all".
+- *Image check*: images unlike the NIH training data (JPG screenshots, colour figures, low resolution, cropped,
+  or many findings flagged at once) get a warning that the suggestions may be less reliable, with the reasons.
+- *Report* tab: sign, edit, discard or redraft; *References* tab: cited answers. Side rail: case queue with
+  thumbnails and status; *Worklist* page with filters.
+- Model metrics and monitoring are kept out of the radiologist's view: they live on the `/admin` page
+  (link at the bottom of the rail) for the team and the project defense.
+
+**What the radiologist does**
+1. Drops an X-ray (PNG, JPG or DICOM) and chooses Thorough (ensemble) or Quick (single network).
+   The viewer zooms (wheel), pans (drag), adjusts brightness / contrast and inverts.
+2. Presses each suggested finding to check where the AI looked.
+3. Reviews the draft report, edits it if needed, and signs or discards it. Decisions feed the monitoring.
+
+**Serving modes**: `ensemble` = the model selected in Phase 2 (densenet121 + efficientnet_v2_s + convnext_tiny,
+test AUROC 0.836); `fast` = efficientnet_v2_s_320 alone. Both reproduce the evaluated pipeline exactly
+(same preprocessing, TTA flag, ensemble Platt calibration and decision band).
+
+**API** (interactive docs at `http://localhost:8000/docs`)
+
+| Method | Route | Purpose |
+|---|---|---|
+| GET | `/health`, `/api/models` | status, models, LLM and knowledge base |
+| POST | `/api/cases` | upload an image (`file`, `mode`): findings + heatmaps; report queued |
+| GET | `/api/cases`, `/api/cases/{id}` | worklist, full case (findings, report, reviews, questions) |
+| GET | `/api/cases/{id}/image`, `/heatmaps/{label}` | display image, RGBA Grad-CAM layer |
+| POST | `/api/cases/{id}/report` | write a new draft |
+| POST | `/api/cases/{id}/review` | `approved` / `edited` (+ final text) / `rejected` |
+| POST | `/api/cases/{id}/ask`, `/api/ask` | cited question answering |
+| GET | `/api/stats`, `/api/feedback.csv` | human-validation metrics and export |
+
+### Run it on Windows (local)
+
+```powershell
+# 1. models: download the selected ensemble + fast model from DagsHub MLflow (once)
+$env:MLFLOW_TRACKING_URI="https://dagshub.com/mayartahri3/MedVision.mlflow"
+$env:MLFLOW_TRACKING_USERNAME="mayartahri3"
+$env:MLFLOW_TRACKING_PASSWORD="<dagshub token>"
+pip install fastapi "uvicorn[standard]" python-multipart httpx
+python scripts/fetch_serving_models.py            # -> models/ensemble, models/fast
+
+# 2. knowledge base (once): put the saved StatPearls pages in data/knowledge/raw/, then
+python scripts/build_knowledge_base.py
+
+# 3. dashboard build (once, needs Node.js 18+)
+cd frontend; npm install; npm run build; cd ..
+
+# 4. run
+$env:GROQ_API_KEY="<key>"
+uvicorn api.main:app --port 8000                  # open http://localhost:8000
+```
+Without `GROQ_API_KEY` the app still works: reports use the deterministic template and the
+reference assistant is disabled. Use `llm.provider: mock` in the config for an offline demo.
+
+**Developing the dashboard**: run the API as above, then `cd frontend; npm run dev` and open
+`http://localhost:5173` (hot reload, API calls proxied to port 8000).
+
+### Run it with Docker
+After steps 1 and 2 above: `docker compose up --build`, then open `http://localhost:8000`.
+Models and the knowledge index are mounted read-only; cases and reviews persist in `data/serving/`.
+
+### Human validation as an evaluation
+Each review stores the AI draft, the final text and the **edit ratio** (1 - text similarity).
+`/api/feedback.csv` gives the approval rate and edit distribution per case, to report alongside AUROC:
+how often a radiologist accepts the draft unchanged and how much they rewrite when they don't.
+
+## MLflow: what is tracked, end to end
+
+| Where in MLflow | What | Written by |
+|---|---|---|
+| Experiment `cxr-assistant`, one run per model | params, training curves, system metrics, dataset, checkpoint, test evaluation, Grad-CAM pointing game | train / evaluate / gradcam_eval |
+| ... same runs, run page | **description** (summary table, focus findings, strongest/weakest), `eval/figures/` ROC, PR, calibration, confusion and score distributions for **every** finding, `eval/metrics_table.json` | evaluate (new runs), `enrich_runs.py` (existing runs) |
+| ensemble and `model-comparison` runs | ensemble metrics, leaderboard, selected model (chosen on validation) | ensemble / compare_runs |
+| Model Registry `cxr-ensemble`, `cxr-fast` | versioned pyfunc models (all checkpoints + calibration + metrics + code), tags with test/val AUROC, alias `champion` | `register_models.py` |
+| Experiment `cxr-serving`, one run per server session | latency, findings per image, input intensity, flag rate per finding vs test set (drift), report fallbacks, guardrail violations, review decisions and edit ratio, RAG refusals; `monitoring/flag_rates.csv` snapshots | the API (background thread) |
+
+```powershell
+python scripts/enrich_runs.py          # once: richer pages for the runs already on DagsHub
+python scripts/register_models.py      # once per model choice: registry versions + @champion
+python scripts/fetch_serving_models.py # the app then serves models:/cxr-ensemble@champion
+```
+Promote a candidate: register it with `--alias challenger`, compare it on the Models page, move `champion`
+to it in the MLflow UI (Models → cxr-ensemble → version → aliases) and fetch again. Roll back the same way.
+Anyone can also run a registered model outside the app:
+`mlflow.pyfunc.load_model("models:/cxr-ensemble@champion").predict(pd.DataFrame({"image_path": [...]}))`.
+
+Serving monitoring logs to `MLFLOW_TRACKING_URI` when it is set (DagsHub), otherwise to
+`data/serving/mlflow.db` (`mlflow ui --backend-store-uri sqlite:///data/serving/mlflow.db`). Turn it off with
+`serving.monitoring.enabled: false`.
 
 ## Data versioning (DVC) and tracking (MLflow)
 ```bash

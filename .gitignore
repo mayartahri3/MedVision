@@ -24,3 +24,10 @@ checkpoints/
 data/knowledge/docs/
 data/knowledge/index/
 demo/
+
+# Phase 4 runtime data (patient images, DB) and downloaded models
+data/serving/
+models/
+frontend/node_modules/
+frontend/dist/
+frontend/*.tsbuildinfo

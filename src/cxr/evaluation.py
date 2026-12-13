@@ -146,9 +146,13 @@ def evaluate_logits(lv: np.ndarray, yv: np.ndarray, lt: np.ndarray, yt: np.ndarr
 
     _figures(out, labels, focus, yt, pt, pt_raw, table, sweep)
     _report(out, table, by_view, sweep, summary, focus, meta, ecfg)
+    from cxr.run_report import log_enrichment
+    import mlflow
+    enrich_now = log_to_mlflow and mlflow.active_run() is not None
+    log_enrichment(out, labels, yt, pt, calib, table, summary, meta, focus,
+                   members=meta.get("members"), log=enrich_now, log_files=False)
 
     if log_to_mlflow:
-        import mlflow
         if mlflow.active_run():
             mlflow.log_metrics({k: v for k, v in summary.items() if v == v})       # drop NaN
             mlflow.log_metrics({f"test_auroc_{l}": float(table.loc[l, "auroc"])

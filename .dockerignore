@@ -1,0 +1,16 @@
+**/__pycache__
+**/.pytest_cache
+.git
+frontend/node_modules
+frontend/dist
+models
+data/serving
+data/processed
+data/cache
+data/knowledge/docs
+data/knowledge/index
+mlruns
+mlflow.db
+demo
+reports
+notebooks

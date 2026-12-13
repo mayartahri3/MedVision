@@ -1,0 +1,11 @@
+services:
+  cxr:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      - GROQ_API_KEY=${GROQ_API_KEY:-}
+    volumes:
+      - ./models:/app/models:ro                       # from scripts/fetch_serving_models.py
+      - ./data/knowledge/index:/app/data/knowledge/index:ro   # from scripts/build_knowledge_base.py
+      - ./data/serving:/app/data/serving              # cases, reviews (SQLite) persist here

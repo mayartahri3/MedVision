@@ -175,3 +175,22 @@ rag:
                            # out-of-scope max 0.655 -> 0.70 sits between both with a margin
   min_relevance_sparse: 0.08   # same, when the embedder is tfidf
   qa_eval: data/knowledge/qa_eval.yaml
+
+# ---------------------------------------------------------------
+# Phase 4: serving (FastAPI + React dashboard)
+# ---------------------------------------------------------------
+serving:
+  models_dir: models                  # filled by scripts/fetch_serving_models.py
+  data_dir: data/serving              # SQLite DB + uploaded cases (never commit)
+  default_mode: ensemble              # ensemble | fast
+  fast_experiment: efficientnet_v2_s_320
+  max_upload_mb: 25
+  report_workers: 2                   # background report generation threads
+  registry:                           # MLflow Model Registry (scripts/register_models.py)
+    ensemble: cxr-ensemble
+    fast: cxr-fast
+    alias: champion                   # the app serves the version carrying this alias
+  monitoring:
+    enabled: true                     # one MLflow run per server session (experiment below)
+    experiment: cxr-serving
+    snapshot_every: 10                # cases between flag-rate snapshots
