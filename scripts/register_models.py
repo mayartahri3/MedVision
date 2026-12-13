@@ -5,8 +5,8 @@
     python scripts/register_models.py --ensemble ensemble-densenet121_320+efficientnet_v2_s_320 --alias challenger
 
 For each mode it gathers the bundle (members' checkpoints + calibration, ensemble calibration, test
-metrics) from the evaluated runs, logs it as a pyfunc model INTO THE SOURCE RUN (lineage: registry
-version -> run -> training curves and evaluation), registers a new version, sets its description and
+metrics) from the evaluated runs, logs it as a pyfunc model in a small "registry-..." run tagged
+with source_run (lineage: registry version -> source run -> training curves and evaluation), registers a new version, sets its description and
 tags (test/val AUROC, members) and points the alias at it. The app then serves whatever version
 carries the alias: promote a new model by moving the alias, roll back by moving it back.
 """
@@ -45,7 +45,13 @@ def register(mode: str, experiment: str, name: str, alias: str, mlflow_experimen
         run = mlflow.get_run(man["run_id"])
         params = inspect.signature(mlflow.pyfunc.log_model).parameters
         key = "name" if "name" in params else "artifact_path"           # MLflow 3 vs 2
-        with mlflow.start_run(run_id=man["run_id"]):
+        # A small dedicated run holds the packaged model. Logging into the training run itself makes
+        # MLflow 3 copy every training metric onto the model, which DagsHub rejects (BAD_REQUEST).
+        with mlflow.start_run(experiment_id=run.info.experiment_id, run_name=f"registry-{name}-{experiment}",
+                              tags={"type": "registry", "source_run": man["run_id"], "experiment": experiment,
+                                    "mlflow.note.content": f"Packaged serving model for {name}, built from run "
+                                                           f"{man['run_id']} ({experiment})."}):
+            mlflow.log_params({"registered_model": name, "source_run": man["run_id"], "members": len(man["members"])})
             info = mlflow.pyfunc.log_model(**{key: "serving_model"}, python_model=CXRServingModel(),
                                            artifacts={"bundle": str(bundle)}, code_paths=[str(ROOT / "src" / "cxr")],
                                            pip_requirements=PIP, signature=signature(labels),
