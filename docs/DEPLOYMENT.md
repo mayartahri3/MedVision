@@ -86,7 +86,10 @@ Before the first CD run there is no image on GHCR yet; build one locally instead
 
 1. Push the repository to GitHub.
 2. **Self-hosted runner** (runs the deployments on this machine): repo > Settings > Actions > Runners > New self-hosted runner > Windows.
-   Follow the commands shown; when asked for labels, add `medvision`. Run it as a service (`./svc.cmd install`, `./svc.cmd start`) or with `./run.cmd`.
+   Follow the commands shown; when asked for labels, add `medvision`. Start it with `./run.cmd` (as yourself: a service account often cannot reach Docker Desktop).
+   The runner deploys from its own checkout, which has no secrets and no reference library and is cleaned before every job.
+   Tell it where your project folder is, once, then restart the runner:
+   `setx MEDVISION_HOME "C:\path\to\cxr-assistant"`. Secrets, `data/knowledge/index` and the deployment state are read from there.
 3. **Environments**: Settings > Environments > create `staging` and `production`.
    In `production` add yourself as *required reviewer*. Every production deployment then waits for your approval.
 4. **Package visibility**: after the first CD run, GitHub > Packages > `medvision` > Package settings: link it to the repository.

@@ -18,7 +18,7 @@ services:
       PREFECT_API_URL: ${PREFECT_API_URL:-http://host.docker.internal:4200/api}
       CXR_CT_DEPLOYMENT: continuous-training/ct-local
     volumes:
-      - ../data/knowledge/index:/app/data/knowledge/index:ro
+      - ${KNOWLEDGE_INDEX:-../data/knowledge/index}:/app/data/knowledge/index:ro
       - serving:/app/data/serving
     extra_hosts:
       - "host.docker.internal:host-gateway"

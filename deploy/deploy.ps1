@@ -9,6 +9,9 @@
   ./deploy/deploy.ps1 status
 
   Secrets (MLflow, Groq) come from deploy/.secrets.env (git-ignored), see deploy/secrets.env.example.
+  MEDVISION_HOME (environment variable) = your project folder. The CD runner works in its own checkout, which has
+  no secrets, no reference library and is cleaned before every job, so secrets, the reference library
+  (data/knowledge/index) and the deployment state (deploy/state) are read from MEDVISION_HOME when it is set.
   If an environment does not become healthy, the script rolls it back to its previous tag.
 #>
 param(
@@ -21,8 +24,10 @@ $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
 $Compose = Join-Path $PSScriptRoot "docker-compose.app.yml"
 $EnvFile = Join-Path $PSScriptRoot "env/$Env.env"
-$Secrets = Join-Path $PSScriptRoot ".secrets.env"
-$StateDir = Join-Path $PSScriptRoot "state"
+$AppHome = if ($env:MEDVISION_HOME) { $env:MEDVISION_HOME } else { $Root }
+$Secrets = Join-Path $AppHome "deploy/.secrets.env"
+$StateDir = Join-Path $AppHome "deploy/state"
+$env:KNOWLEDGE_INDEX = Join-Path $AppHome "data/knowledge/index"
 $State = Join-Path $StateDir "$Env.json"
 $Port = if ($Env -eq "prod") { 8000 } else { 8001 }
 
@@ -30,7 +35,9 @@ function Read-State { if (Test-Path $State) { Get-Content $State | ConvertFrom-J
 
 function Start-Env([string]$t) {
   $env:IMAGE = $Image; $env:TAG = $t
-  $files = @("--env-file", $EnvFile); if (Test-Path $Secrets) { $files += @("--env-file", $Secrets) }
+  $files = @("--env-file", $EnvFile)
+  if (Test-Path $Secrets) { $files += @("--env-file", $Secrets) } else { Write-Warning "no secrets file at $Secrets (set MEDVISION_HOME): no Groq reports" }
+  if (-not (Test-Path $env:KNOWLEDGE_INDEX)) { Write-Warning "no reference library at $($env:KNOWLEDGE_INDEX)" }
   docker compose -f $Compose @files pull
   docker compose -f $Compose @files up -d --force-recreate
   if ($LASTEXITCODE -ne 0) { throw "docker compose failed" }
